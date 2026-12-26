@@ -1,0 +1,31 @@
+namespace featherwall
+
+test "options have safe defaults" {
+    let o = cli.parse<Options>([])?
+    assert o.fps == 30
+    assert o.frames == 0
+    assert o.wallpaper is .None
+    assert o.problem() is .None
+}
+
+test "all options are read" {
+    let o = cli.parse<Options>(["--fps", "15", "--frames", "9", "a.frag"])?
+    assert o.fps == 15
+    assert o.frames == 9
+    assert (o.wallpaper ?? "") == "a.frag"
+}
+
+test "fps outside the limits is refused" {
+    for bad in ["0", "61"] {
+        let o = cli.parse<Options>(["--fps", bad.clone()])?
+        assert o.problem() is .Some(_)
+    }
+}
+
+test "unknown options, words for numbers and two files are refused" {
+    let cases: Vec<Vec<str>> = [["--what"], ["--fps", "fast"], ["--fps", "-1"], ["--fps"], ["a.frag", "b.frag"]]
+    for args in cases {
+        let r = try cli.parse<Options>(args)
+        assert r.is_err()
+    }
+}

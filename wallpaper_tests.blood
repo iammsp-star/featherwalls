@@ -1,0 +1,34 @@
+namespace featherwall
+
+priv fn load_error(path: str) -> str needs { std.sys.Fs } {
+    try { load_wallpaper(path)?; "" } catch { BadWallpaper { reason } => reason }
+}
+
+test "a good wallpaper is returned unchanged" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/ok.frag", b"void main() {}\n")?
+        assert load_wallpaper("/ok.frag")? == "void main() {}\n"
+    }
+}
+
+test "bad wallpaper files give a clear reason" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/empty.frag", b" \n")?
+        std.sys.Fs.write("/nul.frag", b"a\x00b")?
+        std.sys.Fs.write("/binary.frag", b"\xff\xfe\x01")?
+        std.sys.Fs.write("/version.frag", b"  #version 330\nvoid main() {}")?
+        std.sys.Fs.write("/big.frag", Vec.filled<u8>(MAX_WALLPAPER_BYTES + 1, ' '))?
+        std.sys.Fs.make_dir_all("/folder")?
+        assert load_error("/empty.frag").contains("empty")
+        assert load_error("/nul.frag").contains("not a text file")
+        assert load_error("/binary.frag").contains("not a text file")
+        assert load_error("/version.frag").contains("remove the #version")
+        assert load_error("/big.frag").contains("larger than 256 KB")
+        assert load_error("/folder").contains("folder")
+        assert load_error("/none.frag").contains("no such file")
+    }
+}
+
+test "the built-in wallpaper passes our own rules" {
+    assert text_problem(BUILT_IN) is .None
+}

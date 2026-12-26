@@ -1,0 +1,75 @@
+/// Loads wallpaper files. A wallpaper is a small shader: a program that computes each pixel's color.
+namespace featherwall
+
+/// Far bigger than any sensible shader, small enough to protect our memory.
+pub const MAX_WALLPAPER_BYTES: u64 = 262_144
+
+/// Why a wallpaper cannot be used, in words for the user.
+pub struct BadWallpaper {
+    pub reason: str
+}
+
+/// Shown when the user names no file.
+pub const BUILT_IN: str = r"
+// Dusk: slow hills under an evening sky. Cheap enough for very old GPUs.
+// FeatherWall provides: u_time (seconds) and u_resolution (pixels).
+
+float hill(float x, float speed, float height) {
+    x += u_time * speed;
+    return height + 0.05 * sin(x * 2.3) + 0.025 * sin(x * 5.1 + 1.0);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    float x = uv.x * u_resolution.x / u_resolution.y;
+
+    vec3 color = mix(vec3(0.95, 0.55, 0.40), vec3(0.13, 0.12, 0.32), uv.y);
+    color += 0.05 * sin(u_time * 0.2 + uv.y * 6.0 + x);
+
+    color = mix(color, vec3(0.42, 0.25, 0.42), step(uv.y, hill(x, 0.02, 0.38)));
+    color = mix(color, vec3(0.25, 0.17, 0.34), step(uv.y, hill(x + 4.0, 0.04, 0.26)));
+    color = mix(color, vec3(0.10, 0.08, 0.20), step(uv.y, hill(x + 9.0, 0.08, 0.13)));
+
+    gl_FragColor = vec4(color, 1.0);
+}
+"
+
+/// Reads the shader in the file at `path`, refusing anything that is clearly not one.
+pub fn load_wallpaper(path: str) -> str needs { std.sys.Fs } fails { BadWallpaper } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_WALLPAPER_BYTES) catch {
+        std.sys.IoError { kind, .. } => fail BadWallpaper { reason: "$path: ${describe(kind)}" }
+    }
+    let text = bytes.to_str() catch {
+        std.Malformed { .. } => fail BadWallpaper { reason: "$path: this is not a text file" }
+    }
+    if text_problem(text) is .Some(why) {
+        fail BadWallpaper { reason: "$path: $why" }
+    }
+    text
+}
+
+/// Explains why `text` cannot be a shader, or `.None` if it might be one.
+priv fn text_problem(text: str) -> Option<str> {
+    if text.trim().is_empty() {
+        return .Some("the file is empty")
+    }
+    if text.contains("\0") {
+        return .Some("this is not a text file")
+    }
+    for line in text.lines() {
+        if line.trim().starts_with("#version") {
+            return .Some("remove the #version line, FeatherWall adds the right one")
+        }
+    }
+    .None
+}
+
+priv fn describe(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "there is no such file"
+        .Denied => "you do not have permission to read it"
+        .IsDir => "this is a folder, not a file"
+        .Invalid => "this is not a normal file, or it is larger than ${MAX_WALLPAPER_BYTES / 1024} KB"
+        _ => "it could not be read"
+    }
+}

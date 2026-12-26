@@ -1,0 +1,24 @@
+/// Command-line options and their limits.
+namespace featherwall
+
+pub const MAX_FPS: u64 = 60
+
+/// What the user asked for on the command line.
+@derive(cli.Command)
+@cli.Command(name: "featherwall", version: "0.1.0", about: "A tiny live wallpaper app")
+pub struct Options {
+    @cli.Command(help: "Frames per second, 1 to 60. Lower uses less power", default: "30")
+    pub fps: u64
+    @cli.Command(help: "Stop after this many frames, 0 means never", default: "0")
+    pub frames: u64
+    @cli.Command(positional: true, help: "Shader file to show. Without it, the built-in wallpaper is used")
+    pub wallpaper: Option<str>
+}
+
+/// Explains what is wrong with `o`, or `.None` if it is fine.
+pub fn Options.problem(o: Options) -> Option<str> {
+    if o.fps < 1 || o.fps > MAX_FPS {
+        return .Some("--fps must be from 1 to $MAX_FPS, not ${o.fps}")
+    }
+    .None
+}

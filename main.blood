@@ -1,0 +1,65 @@
+/// FeatherWall: a tiny live wallpaper app for low-end devices.
+namespace featherwall
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let o = cli.parse<Options>(std.os.args()) catch { u => return cli.report(u) }
+    provide { DesktopC, Desktop.Native } {
+        run(o)
+    }
+}
+
+/// Runs the app and returns its exit status: 0 fine, 1 something failed, 2 bad options.
+priv fn run(o: Options) -> u8 needs { Desktop, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    if o.problem() is .Some(why) {
+        std.sys.Stdio.eprintln("featherwall: $why")
+        return 2
+    }
+    try {
+        // Load the file first, so a wrong path fails before a window appears.
+        let shader = if o.wallpaper is .Some(path) { load_wallpaper(path)? } else { BUILT_IN.clone() }
+        show(shader, o)?
+        0
+    } catch {
+        BadWallpaper { reason } => { std.sys.Stdio.eprintln("featherwall: $reason"); 1 }
+        DesktopError { reason } => { std.sys.Stdio.eprintln("featherwall: $reason"); 1 }
+    }
+}
+
+priv fn show(shader: str, o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
+    Desktop.open()?
+    defer Desktop.close()
+    Desktop.set_shader(shader)?
+    let about = Desktop.describe()
+    std.sys.Stdio.eprintln("featherwall: $about, at most ${o.fps} frames per second. Press Ctrl+C to stop.")
+    if is_software(about) {
+        std.sys.Stdio.eprintln("featherwall: warning: no graphics driver found, so the processor draws everything. This is slow. Try a lower --fps.")
+    }
+    animate(o)?
+}
+
+/// Sleeps, reacts, draws, repeats. While covered it sleeps until the desktop wakes it.
+priv fn animate(o: Options) needs { Desktop, std.sys.Clock } fails { DesktopError } {
+    let clock = FrameClock.new(o.fps, std.sys.Clock.now())
+    let drawn: u64 = 0
+    while o.frames == 0 || drawn < o.frames {
+        let change = Desktop.wait(clock.sleep_time(std.sys.Clock.now()))?
+        let now = std.sys.Clock.now()
+        match change {
+            .Covered => clock.set_paused(true, now)
+            .Visible => clock.set_paused(false, now)
+            .Nothing => ()
+        }
+        if clock.take_frame(now) is .Some(seconds) {
+            Desktop.draw(seconds)?
+            drawn += 1
+        }
+    }
+}
+
+/// True if the "graphics card" is really the processor, which makes wallpapers expensive.
+priv fn is_software(about: str) -> bool {
+    for name in ["llvmpipe", "softpipe", "swrast", "Software Rasterizer"] {
+        if about.contains(name) { return true }
+    }
+    false
+}

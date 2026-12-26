@@ -1,0 +1,71 @@
+/// Decides when to draw. It is handed the current time, so tests need no real clock.
+/// All times are in nanoseconds.
+namespace featherwall
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Animation time restarts after three hours. Graphics cards store it with few digits, so
+/// movement would become jerky if it grew for days.
+pub const WRAP: u64 = 10_800_000_000_000
+
+@derive(Copy)
+pub struct FrameClock {
+    priv interval: u64
+    priv next_frame: u64
+    priv last_tick: u64
+    /// Animation time collected up to `last_tick`.
+    priv elapsed: u64 = 0
+    priv paused: bool = false
+}
+
+/// How long the app may sleep.
+@derive(Copy, Eq, Show)
+pub enum Sleep {
+    /// Nothing to draw: sleep until the desktop wakes us.
+    UntilEvent
+    For { ns: u64 }
+}
+
+pub fn FrameClock.new(fps: u64, now: u64) -> FrameClock {
+    let safe_fps = std.num.clamp(fps, 1, MAX_FPS)
+    FrameClock { interval: SECOND / safe_fps, next_frame: now, last_tick: now }
+}
+
+/// While paused, animation time stands still and no frames are due.
+pub fn FrameClock.set_paused(mut c: FrameClock, paused: bool, now: u64) {
+    if c.paused == paused { return }
+    if paused {
+        c.advance(now)
+    } else {
+        c.last_tick = now
+        c.next_frame = now
+    }
+    c.paused = paused
+}
+
+pub fn FrameClock.sleep_time(c: FrameClock, now: u64) -> Sleep {
+    if c.paused {
+        .UntilEvent
+    } else if c.next_frame > now {
+        .For(c.next_frame - now)
+    } else {
+        .For(0)
+    }
+}
+
+/// If a frame is due, returns its animation time in seconds and plans the next one.
+/// Missed frames are skipped, never drawn in a burst.
+pub fn FrameClock.take_frame(mut c: FrameClock, now: u64) -> Option<f32> {
+    if c.paused || now < c.next_frame { return .None }
+    c.next_frame += c.interval
+    if c.next_frame <= now { c.next_frame = now + c.interval }
+    c.advance(now)
+    .Some((c.elapsed.to_f64() / SECOND.to_f64()).to_f32())
+}
+
+priv fn FrameClock.advance(mut c: FrameClock, now: u64) {
+    if now > c.last_tick {
+        c.elapsed = (c.elapsed + (now - c.last_tick)) % WRAP
+        c.last_tick = now
+    }
+}

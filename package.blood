@@ -1,0 +1,18 @@
+Package {
+    name: "featherwall"
+    version: "0.1.0"
+    entry: "featherwall.main"
+    toolchain: "0.0.23"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    ffi: Ffi {
+        symbols: ["fw_*"]
+        common: Link { include_dirs: ["desktop"] }
+        linux: Link {
+            c_sources: ["desktop/x11.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["dl"]
+        }
+        macos: Link { c_sources: ["desktop/unsupported.c"], c_flags: ["-std=c11"] }
+        windows: Link { c_sources: ["desktop/unsupported.c"], c_flags: ["-std=c11"] }
+    }
+}

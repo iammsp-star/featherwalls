@@ -1,0 +1,87 @@
+/// The only place that talks to the operating system's desktop and graphics driver.
+/// The rest of the app uses the `Desktop` service and never sees C.
+namespace featherwall
+
+/// Something the desktop or graphics driver refused, in words for the user.
+pub struct DesktopError {
+    pub reason: str
+}
+
+/// What happened to the wallpaper while we slept.
+@derive(Copy, Eq, Show)
+pub enum Change {
+    Nothing
+    /// Other windows hide the wallpaper completely.
+    Covered
+    Visible
+}
+
+pub service Desktop {
+    /// Puts an empty wallpaper window behind everything else.
+    fn open() fails { DesktopError };
+    fn set_shader(source: str) fails { DesktopError };
+    /// The system, screen size and graphics device, for messages.
+    fn describe() -> str;
+    fn wait(sleep: Sleep) -> Change fails { DesktopError };
+    fn draw(seconds: f32) fails { DesktopError };
+    fn close();
+}
+
+/// The C functions in `desktop.h`.
+extern service DesktopC {
+    priv fn open() -> i32 = "fw_open"
+    priv fn set_shader(source: [u8]) -> i32 = "fw_set_shader"
+    priv fn wait(timeout_ns: i64) -> i32 = "fw_wait"
+    priv fn draw(seconds: f32) -> i32 = "fw_draw"
+    priv fn describe(mut out: [u8]) -> u64 = "fw_describe"
+    priv fn error(mut out: [u8]) -> u64 = "fw_error"
+    priv fn close() = "fw_close"
+}
+
+priv const TEXT_BYTES: u64 = 4096
+
+pub layer Desktop.Native: Desktop needs { DesktopC } {
+    fn open() fails { DesktopError } { checked(DesktopC.open())? }
+    fn set_shader(source: str) fails { DesktopError } {
+        checked(DesktopC.set_shader(std.bytes.of_str(source)))?
+    }
+    fn describe() -> str {
+        let out = Vec.filled<u8>(TEXT_BYTES, 0)
+        let len = DesktopC.describe(mut out)
+        text_from_c(out, len)
+    }
+    fn wait(sleep: Sleep) -> Change fails { DesktopError } {
+        let code = DesktopC.wait(timeout_for_c(sleep))
+        checked(code)?
+        match code {
+            1 => .Covered
+            2 => .Visible
+            _ => .Nothing
+        }
+    }
+    fn draw(seconds: f32) fails { DesktopError } { checked(DesktopC.draw(seconds))? }
+    fn close() { DesktopC.close() }
+}
+
+/// C reports failure as a negative number and keeps the message for us.
+priv fn checked(code: i32) needs { DesktopC } fails { DesktopError } {
+    if code < 0 {
+        let out = Vec.filled<u8>(TEXT_BYTES, 0)
+        let len = DesktopC.error(mut out)
+        fail DesktopError { reason: text_from_c(out, len) }
+    }
+}
+
+/// C uses a negative time for "no limit".
+priv fn timeout_for_c(sleep: Sleep) -> i64 {
+    match sleep {
+        .UntilEvent => -1
+        .For(ns) => std.num.min(ns, WRAP).to_i64()
+    }
+}
+
+/// Drivers may write any bytes, so bad ones are replaced instead of trusted.
+priv fn text_from_c(out: Vec<u8>, len: u64) -> str {
+    let end = std.num.min(len, out.len())
+    std.text.from_utf8_lossy(out.view_of()[..end]).trim()
+}
