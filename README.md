@@ -64,3 +64,7 @@ The script runs the built app on private virtual screens.
 - It pauses only when X11 reports the wallpaper as fully covered. Desktops with window effects
   (a compositor) usually never report that, so there it keeps drawing.
 - Several monitors share one stretched wallpaper.
+
+## License
+
+FeatherWall is free and open source under the [MIT license](LICENSE).
