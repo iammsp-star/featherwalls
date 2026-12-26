@@ -1,6 +1,9 @@
 /// FeatherWall: a tiny live wallpaper app for low-end devices.
 namespace featherwall
 
+/// Half the width and half the height, so a quarter of the pixels.
+priv const PREVIEW_SCALE: featherwall.core.Scale = 50
+
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let o = cli.parse<Options>(std.os.args()) catch { u => return cli.report(u) }
     provide { DesktopC, Desktop.Native } {
@@ -16,7 +19,7 @@ priv fn run(o: Options) -> u8 needs { Desktop, std.sys.Clock, std.sys.Fs, std.sy
     }
     try {
         // Load the file first, so a wrong path fails before a window appears.
-        let shader = if o.wallpaper is .Some(path) { load_wallpaper(path)? } else { BUILT_IN.clone() }
+        let shader = choose_wallpaper(o)?
         show(shader, o)?
         0
     } catch {
@@ -25,32 +28,63 @@ priv fn run(o: Options) -> u8 needs { Desktop, std.sys.Clock, std.sys.Fs, std.sy
     }
 }
 
+/// Names win over files, so a file called `waves` must be written as `./waves`.
+priv fn choose_wallpaper(o: Options) -> str needs { std.sys.Fs } fails { BadWallpaper } {
+    let .Some(wanted) = o.wallpaper else {
+        return if o.preview { AURORA.clone() } else { BUILT_IN.clone() }
+    }
+    if named_wallpaper(wanted) is .Some(shader) { return shader }
+    load_wallpaper(wanted)?
+}
+
 priv fn show(shader: str, o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
-    Desktop.open()?
+    Desktop.open(if o.preview { .Preview } else { .Desktop })?
     defer Desktop.close()
     Desktop.set_shader(shader)?
     let about = Desktop.describe()
-    std.sys.Stdio.eprintln("featherwall: $about, at most ${o.fps} frames per second. Press Ctrl+C to stop.")
+    std.sys.Stdio.eprintln("featherwall: $about, at most ${o.fps} frames per second. ${how_to_stop(o)}")
     if is_software(about) {
         std.sys.Stdio.eprintln("featherwall: warning: no graphics driver found, so the processor draws everything. This is slow. Try a lower --fps.")
     }
     animate(o)?
 }
 
+priv fn how_to_stop(o: Options) -> str {
+    if o.preview { "Press Esc in the window to close it." } else { "Press Ctrl+C to stop." }
+}
+
 /// Sleeps, reacts, draws, repeats. While covered it sleeps until the desktop wakes it.
-priv fn animate(o: Options) needs { Desktop, std.sys.Clock } fails { DesktopError } {
-    let clock = FrameClock.new(o.fps, std.sys.Clock.now())
+priv fn animate(o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
+    let fps = featherwall.core.Fps(o.fps)
+    let scale = if o.preview { PREVIEW_SCALE } else { featherwall.core.Scale(featherwall.core.MAX_SCALE) }
+    let stats = Stats.new()
+    let pacer = featherwall.core.Pacer.new(std.sys.Clock.now())
+    let covered = false
     let drawn: u64 = 0
     while o.frames == 0 || drawn < o.frames {
-        let change = Desktop.wait(clock.sleep_time(std.sys.Clock.now()))?
+        let change = Desktop.wait(featherwall.core.sleep_time(pacer, std.sys.Clock.now()))?
         let now = std.sys.Clock.now()
         match change {
-            .Covered => clock.set_paused(true, now)
-            .Visible => clock.set_paused(false, now)
+            .Covered => {
+                covered = true
+                stats = Stats.new() // the pause must not count as slow frames
+            }
+            .Visible => covered = false
+            .Closed => return
             .Nothing => ()
         }
-        if clock.take_frame(now) is .Some(seconds) {
-            Desktop.draw(seconds)?
+        // Nothing tells us about battery power yet.
+        let conditions = featherwall.core.Conditions { covered, on_battery: false }
+        let step = featherwall.core.pace(pacer, featherwall.core.frame_rate(conditions, fps, fps), now)
+        pacer = step.pacer
+        if step.draw is .Some(seconds) {
+            Desktop.draw(seconds, scale)?
+            if o.stats {
+                Desktop.finish()
+                let done = std.sys.Clock.now()
+                if stats.add(done, done - now, scale) is .Some(line) { std.sys.Stdio.eprintln(line) }
+            }
+            Desktop.show()?
             drawn += 1
         }
     }

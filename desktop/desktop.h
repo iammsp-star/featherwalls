@@ -1,6 +1,7 @@
 /* The only door between FeatherWall and the operating system.
  *
- * desktop.blood calls these functions; each system has one .c file that implements them.
+ * desktop.blood calls these functions. fw_set_shader, fw_draw, fw_finish and fw_error are the same
+ * everywhere and live in picture.c; each system has one .c file that implements the others.
  * Functions that return int32_t give 0 for success and -1 for failure. After a failure,
  * fw_error copies out a message for the user. Everything runs on one thread. */
 #ifndef FEATHERWALL_DESKTOP_H
@@ -9,14 +10,21 @@
 #include <stdint.h>
 
 /* What fw_wait noticed. */
-enum { FW_NOTHING = 0, FW_COVERED = 1, FW_VISIBLE = 2 };
+enum { FW_NOTHING = 0, FW_COVERED = 1, FW_VISIBLE = 2, FW_CLOSED = 3 };
 
-int32_t fw_open(void);
+/* Opens the wallpaper behind everything else or, if preview is not 0, in a normal window. */
+int32_t fw_open(int32_t preview);
 /* Compiles the shader in source (not zero-terminated) and starts using it. */
 int32_t fw_set_shader(const uint8_t *source, size_t len);
 /* Sleeps until something happens or timeout_ns passes; a negative time means no limit. */
 int32_t fw_wait(int64_t timeout_ns);
-int32_t fw_draw(float seconds);
+/* Draws one hidden frame. The shader runs at percent of the window's width and of its height,
+ * and the result is stretched to fill the window. */
+int32_t fw_draw(float seconds, int32_t percent);
+/* Waits until the graphics card has finished drawing. Only needed to measure it. */
+void fw_finish(void);
+/* Shows the frame that fw_draw made. */
+int32_t fw_show(void);
 /* Both copy text into out, never more than cap bytes, and return how many were copied. */
 size_t fw_describe(uint8_t *out, size_t cap);
 size_t fw_error(uint8_t *out, size_t cap);

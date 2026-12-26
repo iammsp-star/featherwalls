@@ -8,6 +8,11 @@ priv struct FakeState {
     long_sleeps: u64 = 0
     closed: u64 = 0
     refuse_open: bool = false
+    preview: bool = false
+    shader: str = ""
+    scale: featherwall.core.Scale = 25
+    finished: u64 = 0
+    shown: u64 = 0
     refuse_shader: bool = false
 }
 
@@ -17,18 +22,25 @@ priv service FakeDesktop {
     fn refuse(open: bool, shader: bool);
     /// Frames drawn, sleeps without a limit, times closed.
     fn seen() -> (u64, u64, u64);
+    /// Whether it was a preview, and the last frame's resolution in percent.
+    fn how() -> (bool, featherwall.core.Scale);
+    fn shader() -> str;
+    /// Frames shown, frames waited for.
+    fn output() -> (u64, u64);
 }
 
 priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl } {
     let state: Shared<Mutex<FakeState>> = Shared.new_mutex<FakeState>(FakeState {})
-    fn open() fails { DesktopError } {
+    fn open(place: Place) fails { DesktopError } {
+        state.with_mutex { mut s => s.preview = place == .Preview }
         if state.with_mutex({ mut s => s.refuse_open }) { fail DesktopError { reason: "no driver" } }
     }
-    fn set_shader(_source: str) fails { DesktopError } {
+    fn set_shader(source: str) fails { DesktopError } {
+        state.with_mutex { mut s => s.shader = source.clone() }
         if state.with_mutex({ mut s => s.refuse_shader }) { fail DesktopError { reason: "0:2(5): error" } }
     }
     fn describe() -> str { "Fake desktop on llvmpipe" }
-    fn wait(sleep: Sleep) -> Change fails { DesktopError } {
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError } {
         match sleep {
             .For(ns) => std.sys.Clock.TestControl.advance(std.time.nanos(ns))
             .UntilEvent => std.sys.Clock.TestControl.advance(std.time.seconds(60))
@@ -38,7 +50,14 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
             s.changes.remove(0) ?? Change.Nothing
         }
     }
-    fn draw(_seconds: f32) fails { DesktopError } { state.with_mutex { mut s => s.draws += 1 } }
+    fn draw(_seconds: f32, scale: featherwall.core.Scale) fails { DesktopError } {
+        state.with_mutex { mut s =>
+            s.draws += 1
+            s.scale = scale
+        }
+    }
+    fn finish() { state.with_mutex { mut s => s.finished += 1 } }
+    fn show() fails { DesktopError } { state.with_mutex { mut s => s.shown += 1 } }
     fn close() { state.with_mutex { mut s => s.closed += 1 } }
     fn plan(changes: Vec<Change>) { state.with_mutex { mut s => s.changes = changes.clone() } }
     fn refuse(open: bool, shader: bool) {
@@ -48,11 +67,18 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
         }
     }
     fn seen() -> (u64, u64, u64) { state.with_mutex { mut s => (s.draws, s.long_sleeps, s.closed) } }
+    fn how() -> (bool, featherwall.core.Scale) { state.with_mutex { mut s => (s.preview, s.scale) } }
+    fn shader() -> str { state.with_mutex { mut s => s.shader.clone() } }
+    fn output() -> (u64, u64) { state.with_mutex { mut s => (s.shown, s.finished) } }
+}
+
+priv fn options(fps: u64, frames: u64, move wallpaper: Option<str>) -> Options {
+    Options { fps, frames, preview: false, stats: false, wallpaper }
 }
 
 test "draws the asked number of frames, then closes" {
     provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
-        assert run(Options { fps: 30, frames: 5, wallpaper: .None }) == 0
+        assert run(options(30, 5, .None)) == 0
         assert FakeDesktop.seen() == (5, 0, 1)
         assert std.sys.Stdio.Capture.stderr_text()?.contains("no graphics driver")
     }
@@ -61,7 +87,7 @@ test "draws the asked number of frames, then closes" {
 test "draws nothing while covered" {
     provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
         FakeDesktop.plan([.Covered, .Nothing, .Nothing, .Visible])
-        assert run(Options { fps: 30, frames: 2, wallpaper: .None }) == 0
+        assert run(options(30, 2, .None)) == 0
         // Three sleeps without a limit: after Covered, and after each Nothing.
         assert FakeDesktop.seen() == (2, 3, 1)
     }
@@ -69,12 +95,12 @@ test "draws nothing while covered" {
 
 test "problems end with a message, not a crash" {
     provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
-        assert run(Options { fps: 0, frames: 1, wallpaper: .None }) == 2
-        assert run(Options { fps: 30, frames: 1, wallpaper: .Some("/none.frag") }) == 1
+        assert run(options(0, 1, .None)) == 2
+        assert run(options(30, 1, .Some("/none.frag"))) == 1
         FakeDesktop.refuse(true, false)
-        assert run(Options { fps: 30, frames: 1, wallpaper: .None }) == 1
+        assert run(options(30, 1, .None)) == 1
         FakeDesktop.refuse(false, true)
-        assert run(Options { fps: 30, frames: 1, wallpaper: .None }) == 1
+        assert run(options(30, 1, .None)) == 1
         let said = std.sys.Stdio.Capture.stderr_text()?
         assert said.contains("--fps must be")
         assert said.contains("no such file")
@@ -82,5 +108,46 @@ test "problems end with a message, not a crash" {
         assert said.contains("0:2(5): error")
         // Only the run that opened the desktop closed it.
         assert FakeDesktop.seen() == (0, 0, 1)
+    }
+}
+
+test "the preview draws aurora at half resolution" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run(Options { preview: true, ..options(30, 3, .None) }) == 0
+        let (preview, scale) = FakeDesktop.how()
+        assert preview && scale == 50
+        assert FakeDesktop.shader() == AURORA
+        // Nobody asked for stats, so nothing waits for the graphics card.
+        assert FakeDesktop.output() == (3, 0)
+        assert !std.sys.Stdio.Capture.stderr_text()?.contains("FPS")
+    }
+}
+
+test "the wallpaper keeps full resolution" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run(options(30, 1, .Some("stars"))) == 0
+        let (preview, scale) = FakeDesktop.how()
+        assert !preview && scale == 100
+        assert FakeDesktop.shader() == STARS
+    }
+}
+
+test "closing the preview ends the app without an error" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        FakeDesktop.plan([.Nothing, .Nothing, .Closed])
+        assert run(Options { preview: true, ..options(30, 0, .None) }) == 0
+        assert FakeDesktop.seen() == (2, 0, 1)
+    }
+}
+
+test "stats are printed once a second and skip the pause" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Without the pause being skipped, its 60 seconds would give a line with about 0 FPS.
+        FakeDesktop.plan([.Nothing, .Nothing, .Covered, .Visible])
+        assert run(Options { preview: true, stats: true, ..options(20, 45, .None) }) == 0
+        let said = std.sys.Stdio.Capture.stderr_text()?
+        assert said.lines().filter({ line => line.contains("FPS") }).len() == 2
+        assert said.lines().filter({ line => line.contains("20.0 FPS, 0.0 ms per frame, 50% resolution") }).len() == 2
+        assert FakeDesktop.output() == (45, 45)
     }
 }

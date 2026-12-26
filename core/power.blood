@@ -1,0 +1,32 @@
+/// Decides how fast to draw, so the wallpaper never costs more power than it is worth.
+namespace featherwall.core
+
+/// Frames per second. Never zero, so it is always safe to divide by.
+pub type Fps = u64 where self >= 1 && self <= 60
+
+/// What the computer is doing right now.
+@derive(Copy, Eq, Show)
+pub struct Conditions {
+    /// Other windows hide the wallpaper completely.
+    pub covered: bool
+    pub on_battery: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum FrameRate {
+    /// Draw nothing at all.
+    Paused
+    Limit { fps: Fps }
+}
+
+/// Covered beats everything. Battery power only ever slows the wallpaper down, even if the user
+/// set a battery speed above the normal one.
+pub fn frame_rate(now: Conditions, fps: Fps, battery_fps: Fps) -> FrameRate {
+    if now.covered {
+        .Paused
+    } else if now.on_battery && battery_fps < fps {
+        .Limit(battery_fps)
+    } else {
+        .Limit(fps)
+    }
+}
