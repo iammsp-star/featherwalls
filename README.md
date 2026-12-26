@@ -38,7 +38,7 @@ On Windows, build with `BLOOD_CPU=x86-64` and `-o build/featherwall.exe`.
 `featherwall.exe` runs behind the desktop icons, on every monitor. Its icon near the clock, maybe
 behind the `^` arrow, has a menu:
 
-- **Next wallpaper**: your own file if you named one, then dusk, aurora, waves and stars.
+- **Next wallpaper**: your own shader or video if you named one, then dusk, aurora, waves and stars.
 - **Pause**: the picture stands still until you choose it again.
 - **Start at login**: with the same wallpaper and `--fps` as now. This writes one value called
   `FeatherWall` to `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, and choosing it
@@ -74,6 +74,35 @@ pixels, and stretches it to fill the window. Between frames the app sleeps.
 The frame time is the average time to draw one frame, without the sleep. To measure it, `--stats`
 waits for the graphics card after every frame, so leave it off in daily use.
 
+## Videos
+
+```sh
+build/featherwall my-video.mp4
+```
+
+MP4 and WebM files play in an endless loop, without sound, and fill the screen. What is too wide or
+too high is cut off. The player is libmpv 2, which FeatherWall does not include:
+
+- **Windows:** download the newest `mpv-dev-x86_64-….7z` (not `v3`, which needs a newer processor)
+  from [mpv-player-windows](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/) and
+  put its `libmpv-2.dll` in the folder of `featherwall.exe`. It is about 120 MB. FeatherWall looks
+  for it nowhere else.
+- **Debian and Ubuntu:** `sudo apt install libmpv2`
+
+libmpv is loaded when the first video is shown and stays loaded until FeatherWall ends. Shaders never
+load it.
+
+- **Decoding:** by the graphics card if it can, otherwise by the processor. The line that FeatherWall
+  prints when it starts says which. The decoded pictures are copied through normal memory,
+  which works with more drivers but costs some processor time.
+- **Speed:** a video keeps its own speed. `--fps` only limits how many of its frames are drawn, so
+  60 frames per second need `--fps 60`. All of them are decoded.
+- **Covered or paused:** decoding stops. The picture and libmpv stay in memory.
+- **Safety:** only real MP4 and WebM files are opened. They can't open other files or the network.
+
+Most builds of libmpv are under the GPL. FeatherWall's own code stays under the MIT license, but if
+you pass on FeatherWall together with such a libmpv, the GPL applies to the whole package.
+
 ## Make a wallpaper
 
 A wallpaper is a GLSL 1.20 fragment shader: a small program that computes the color of each pixel.
@@ -92,11 +121,11 @@ void main() {
 |---|---|
 | `main.blood` | Starts the app and runs the draw loop |
 | `options.blood` | Command-line options |
-| `wallpaper.blood` | Reads and checks wallpaper files |
+| `wallpaper.blood` | Reads and checks shader files, and checks videos |
 | `gallery.blood` | FeatherWall's own wallpapers |
 | `stats.blood` | Counts frames for `--stats` |
 | `core/` | All decisions, as pure functions: no files, clock or graphics |
-| `desktop/` | **All** system-specific code: a Blood service, `x11.c` for Linux, three `windows` files, and `picture.c`, which draws with OpenGL on all of them |
+| `desktop/` | **All** system-specific code: a Blood service, `x11.c` for Linux, three `windows` files, and for all of them `picture.c`, which draws with OpenGL, and `video.c`, which plays videos with libmpv |
 
 ## The core package
 
@@ -116,12 +145,16 @@ The tests need no X11: `blood test core`.
 ```sh
 blood check && blood test && blood lint
 scripts/test-x11.sh
+scripts/test-video.sh   # needs libmpv-dev and ffmpeg
 ```
 
-The script runs the built app on private virtual screens.
+The scripts run the built app on private virtual screens.
 
 ## Known limits
 
+- Videos have been tested on virtual Linux screens and in Wine, always decoded by the processor. Not
+  yet tried: a real Windows PC, and decoding by the graphics card.
+- The last picture of a video stays up to about 10 ms too long where the loop starts over.
 - Linux: it pauses only when X11 reports the wallpaper as fully covered. Desktops with window effects
   (a compositor) usually never report that, so there it keeps drawing.
 - Linux: several monitors share one stretched wallpaper. The menu and starting at login are missing.

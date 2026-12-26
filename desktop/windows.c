@@ -36,6 +36,11 @@ int fw_fail_windows(const char *doing) {
     return fw_fail("Windows could not %s (error %lu)", doing, GetLastError());
 }
 
+/* An empty message is enough to end the waiting. */
+void fw_wake(void) { PostMessageW(fw.control, WM_NULL, 0, 0); }
+
+int fw_is_still(void) { return fw.hidden || fw.paused; }
+
 void fw_notice(int32_t what) { fw.notices |= 1u << what; }
 
 void fw_repaint(void) {
@@ -350,11 +355,13 @@ static int is_hidden(void) {
 /* The next thing to report, one at a time. */
 static int32_t next_notice(void) {
     if (fw.closed) return FW_CLOSED;
-    int hidden = is_hidden();
-    if (hidden != fw.hidden) {
-        fw.hidden = hidden;
-        return hidden ? FW_COVERED : FW_VISIBLE;
-    }
+    int hidden = is_hidden(), changed = hidden != fw.hidden;
+    fw.hidden = hidden;
+    fw_video_pause(fw_is_still());
+    if (changed) return hidden ? FW_COVERED : FW_VISIBLE;
+    int frame = fw_video_check();
+    if (frame < 0) return -1;
+    if (frame) fw_notice(FW_FRAME);
     for (int32_t what = 0; what < 32; what++) {
         if (fw.notices & 1u << what) {
             fw.notices &= ~(1u << what);

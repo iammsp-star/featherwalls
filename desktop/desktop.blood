@@ -22,6 +22,8 @@ pub enum Change {
     Resumed
     /// The last frame got lost, so draw one even while paused.
     Redraw
+    /// The video has a new picture. Draw it or skip it.
+    Frame
 }
 
 /// Where the wallpaper appears.
@@ -37,7 +39,12 @@ pub service Desktop {
     /// Opens an empty window for the wallpaper. `login` has the options for starting at login.
     fn open(place: Place, login: str) fails { DesktopError };
     fn set_shader(source: str) fails { DesktopError };
-    /// The system and graphics device, for messages.
+    /// Loops the video file at `path`, which must be a whole path. It stands still while covered or
+    /// paused.
+    fn set_video(path: str) fails { DesktopError };
+    /// Drops the video's new picture.
+    fn skip() fails { DesktopError };
+    /// The system, the graphics device and how a video is decoded, for messages.
     fn describe() -> str;
     fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError };
     /// Draws a hidden frame at `scale` percent resolution, stretched to fill the window.
@@ -55,6 +62,8 @@ pub service Desktop {
 extern service DesktopC {
     priv fn open(preview: i32, login: [u8]) -> i32 = "fw_open"
     priv fn set_shader(source: [u8]) -> i32 = "fw_set_shader"
+    priv fn set_video(path: [u8]) -> i32 = "fw_set_video"
+    priv fn skip() -> i32 = "fw_skip"
     priv fn wait(timeout_ns: i64) -> i32 = "fw_wait"
     priv fn draw(seconds: f32, percent: i32) -> i32 = "fw_draw"
     priv fn finish() = "fw_finish"
@@ -74,6 +83,10 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
     fn set_shader(source: str) fails { DesktopError } {
         checked(DesktopC.set_shader(std.bytes.of_str(source)))?
     }
+    fn set_video(path: str) fails { DesktopError } {
+        checked(DesktopC.set_video(std.bytes.of_str(path)))?
+    }
+    fn skip() fails { DesktopError } { checked(DesktopC.skip())? }
     fn describe() -> str {
         let out = Vec.filled<u8>(TEXT_BYTES, 0)
         let len = DesktopC.describe(mut out)
@@ -90,6 +103,7 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
             5 => .Paused
             6 => .Resumed
             7 => .Redraw
+            8 => .Frame
             _ => .Nothing
         }
     }

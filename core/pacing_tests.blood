@@ -64,3 +64,26 @@ test "a clock that goes backwards neither crashes nor freezes the picture" {
     assert sleep_time(p, 0) == .For(100 * MS)
     assert (pace(p, .Limit(10), 100 * MS).draw ?? -1.0) == 0.0
 }
+
+/// Offers a video's frames for one second and counts those that may be drawn.
+priv fn drawn_of_video(video_fps: u64, limit: Fps) -> u64 {
+    let last: Option<u64> = .None
+    let drawn: u64 = 0
+    for i in 0..video_fps {
+        // Every other frame is 3 ms late.
+        let now = START + i * SECOND / video_fps + (i % 2) * 3 * MS
+        if may_draw(last, limit, now) {
+            last = .Some(now)
+            drawn += 1
+        }
+    }
+    drawn
+}
+
+test "a video keeps its speed up to the limit" {
+    assert drawn_of_video(24, 30) == 24
+    assert drawn_of_video(30, 30) == 30
+    assert drawn_of_video(60, 60) == 60
+    assert drawn_of_video(60, 30) == 30
+    assert drawn_of_video(50, 30) == 25
+}

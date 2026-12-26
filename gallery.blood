@@ -7,8 +7,8 @@ namespace featherwall
 pub const GALLERY_NAMES: [str; 4] = ["dusk", "aurora", "waves", "stars"]
 
 /// FeatherWall's own wallpapers, in the order in which "next" shows them.
-pub fn gallery() -> Vec<str> {
-    [BUILT_IN.clone(), AURORA.clone(), WAVES.clone(), STARS.clone()]
+pub fn gallery() -> Vec<Wallpaper> {
+    [.Shader(BUILT_IN.clone()), .Shader(AURORA.clone()), .Shader(WAVES.clone()), .Shader(STARS.clone())]
 }
 
 /// The place in the gallery of the wallpaper called `name`.

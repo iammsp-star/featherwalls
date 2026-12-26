@@ -15,7 +15,7 @@ pub struct Options {
     pub preview: bool
     @cli.Command(help: "Print frames per second, frame time and resolution every second")
     pub stats: bool
-    @cli.Command(positional: true, help: "dusk, aurora, waves, stars or a shader file")
+    @cli.Command(positional: true, help: "dusk, aurora, waves, stars, a shader file or a video (.mp4, .webm)")
     pub wallpaper: Option<str>
 }
 

@@ -15,6 +15,8 @@ int32_t fw_open(int32_t preview, const uint8_t *login, size_t len) {
 }
 void fw_alert(const uint8_t *text, size_t len) { (void)text; (void)len; }
 int32_t fw_set_shader(const uint8_t *source, size_t len) { (void)source; (void)len; return -1; }
+int32_t fw_set_video(const uint8_t *path, size_t len) { (void)path; (void)len; return -1; }
+int32_t fw_skip(void) { return -1; }
 int32_t fw_wait(int64_t timeout_ns) { (void)timeout_ns; return -1; }
 int32_t fw_draw(float seconds, int32_t percent) { (void)seconds; (void)percent; return -1; }
 void fw_finish(void) {}

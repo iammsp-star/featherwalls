@@ -8,7 +8,7 @@ Package {
         symbols: ["fw_*"]
         common: Link { include_dirs: ["desktop"] }
         linux: Link {
-            c_sources: ["desktop/x11.c", "desktop/picture.c"]
+            c_sources: ["desktop/x11.c", "desktop/picture.c", "desktop/video.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
             libs: ["dl"]
         }
@@ -19,6 +19,7 @@ Package {
                 "desktop/windows_screens.c"
                 "desktop/windows_tray.c"
                 "desktop/picture.c"
+                "desktop/video.c"
             ]
             c_flags: ["-std=c11"]
             libs: ["user32", "gdi32", "opengl32", "advapi32", "shell32", "dwmapi", "wtsapi32"]

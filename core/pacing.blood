@@ -77,6 +77,15 @@ pub fn sleep_time(p: Pacer, now: u64) -> Sleep {
     }
 }
 
+/// A video has its own speed, so its frames come when they come. True if drawing one now keeps to
+/// the limit. It may be a quarter early, because a video's frames are never exactly on time and a
+/// strict rule would drop many of them at a speed equal to the limit.
+pub fn may_draw(last: Option<u64>, limit: Fps, now: u64) -> bool {
+    let .Some(drawn) = last else { return true }
+    let interval = frame_interval(limit)
+    now < drawn || now - drawn >= interval - interval / 4
+}
+
 priv fn draw_now(p: Pacer, now: u64, next: u64) -> Pace {
     let q = advance(p, now)
     let seconds = (q.elapsed.to_f64() / SECOND.to_f64()).to_f32()

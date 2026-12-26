@@ -71,7 +71,8 @@
     X(void, glDeleteBuffers, (GLsizei, const GLuint *))                                    \
     X(void, glVertexAttribPointer,                                                         \
       (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *))                           \
-    X(void, glEnableVertexAttribArray, (GLuint))
+    X(void, glEnableVertexAttribArray, (GLuint))                                           \
+    X(void, glDisableVertexAttribArray, (GLuint))
 /* Drawing into a texture. Newer than OpenGL 2.1, but nearly every 2.1 driver has it as an
  * extension, sometimes only under names that end in EXT. */
 #define TARGET_FUNCTIONS(X)                                                                \
@@ -89,6 +90,7 @@ TARGET_FUNCTIONS(DECLARE)
 
 static struct {
     int started;
+    int plays_video; /* instead of the shader */
     int width, height; /* of the window */
     GLuint wallpaper, stretch, buffer;
     GLint u_time, u_resolution, u_window, u_part, u_texture;
@@ -130,6 +132,20 @@ static const char *target_suffix(int major) {
     return strstr(extensions, "GL_EXT_framebuffer_object") ? "EXT" : NULL;
 }
 
+/* Points OpenGL at our triangle, or at nothing: libmpv expects to find and leaves OpenGL's
+ * settings the way they are in a new program. */
+static void use_triangle(int on) {
+    p_glBindBuffer(GL_ARRAY_BUFFER, on ? pic.buffer : 0);
+    if (on) {
+        p_glEnableVertexAttribArray(0);
+        p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    } else {
+        p_glDisableVertexAttribArray(0);
+        p_glUseProgram(0);
+        p_glBindTexture(GL_TEXTURE_2D, 0);
+    }
+}
+
 int fw_picture_start(void) {
 #define FIND(result, name, arguments)                                                      \
     if (!(p_##name = (result(APIENTRY *) arguments)fw_find_gl(#name)))                     \
@@ -158,8 +174,7 @@ int fw_picture_start(void) {
     p_glGenBuffers(1, &pic.buffer);
     p_glBindBuffer(GL_ARRAY_BUFFER, pic.buffer);
     p_glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STATIC_DRAW);
-    p_glEnableVertexAttribArray(0);
-    p_glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    use_triangle(1);
     p_glDisable(GL_DEPTH_TEST);
     p_glDisable(GL_DITHER);
     pic.started = 1;
@@ -172,6 +187,7 @@ void fw_picture_resize(int width, int height) {
 }
 
 void fw_picture_stop(void) {
+    fw_video_stop();
     if (pic.started) {
         if (pic.wallpaper) p_glDeleteProgram(pic.wallpaper);
         if (pic.stretch) p_glDeleteProgram(pic.stretch);
@@ -185,6 +201,8 @@ void fw_picture_stop(void) {
 
 void fw_picture_describe(char *out, size_t cap) {
     snprintf(out, cap, "OpenGL %.3s on %s", gl_text(GL_VERSION), gl_text(GL_RENDERER));
+    size_t used = strlen(out);
+    if (*fw_video_describe()) snprintf(out + used, cap - used, ", %s", fw_video_describe());
 }
 
 /* ---- Shaders ---- */
@@ -247,7 +265,23 @@ int32_t fw_set_shader(const uint8_t *source, size_t len) {
     pic.u_time = p_glGetUniformLocation(program, "u_time");
     pic.u_resolution = p_glGetUniformLocation(program, "u_resolution");
     pic.checked_first_frame = 0;
+    if (pic.plays_video) {
+        fw_video_stop();
+        use_triangle(1);
+        pic.plays_video = 0;
+    }
     return 0;
+}
+
+int32_t fw_set_video(const uint8_t *path, size_t len) {
+    char text[4096];
+    if (!pic.started) return fw_fail("the wallpaper is not open");
+    if (len >= sizeof text) return fw_fail("the path of the video is too long");
+    memcpy(text, path, len);
+    text[len] = 0;
+    use_triangle(0);
+    pic.plays_video = 1;
+    return fw_video_start(text, fw_is_still());
 }
 
 /* ---- Drawing ---- */
@@ -310,6 +344,7 @@ static int part(int length, int percent) {
 }
 
 int fw_picture_draw(float seconds, int32_t percent) {
+    if (pic.plays_video) return fw_video_draw(pic.width, pic.height);
     if (!pic.wallpaper) return fw_fail("no wallpaper is loaded");
     if (percent < 1 || percent > 100) return fw_fail("%d%% is not a usable resolution", (int)percent);
     if (percent == 100) {

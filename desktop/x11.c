@@ -11,11 +11,14 @@
 #include <X11/keysym.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ---- Functions we load. X(name) makes a pointer called p_name of the right type. ---- */
 
@@ -41,7 +44,9 @@ static struct {
     GLXContext context;
     Atom delete_window; /* what the window manager sends for the close button */
     int preview;
+    int covered;
 } fw;
+static int waker = -1; /* for fw_wake. Stays open, because other threads use it */
 
 static int last_x_error;
 
@@ -66,6 +71,13 @@ static int load_libraries(void) {
 void *fw_find_gl(const char *name) {
     return (void *)p_glXGetProcAddressARB((const GLubyte *)name);
 }
+
+void fw_wake(void) {
+    const uint64_t one = 1;
+    if (write(waker, &one, sizeof one) < 0) return; /* already full, so fw_wait wakes anyway */
+}
+
+int fw_is_still(void) { return fw.covered; }
 
 /* ---- Window ---- */
 
@@ -215,6 +227,13 @@ int32_t fw_open(int32_t preview, const uint8_t *login, size_t len) {
         return fw_fail("Wayland is not supported yet. For now, log in to an X11 session");
     if (!is_set("DISPLAY")) return fw_fail("no graphical desktop was found (DISPLAY is not set)");
     if (load_libraries()) return -1;
+    if (waker < 0) {
+        /* Not below 3: those numbers are for input and output, even if they are closed now. */
+        int first = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        waker = fcntl(first, F_DUPFD_CLOEXEC, 3);
+        if (first >= 0) close(first);
+    }
+    if (waker < 0) return fw_fail("the system has no eventfd (%s)", strerror(errno));
     fw.display = p_XOpenDisplay(NULL);
     if (!fw.display) return fw_fail("cannot connect to the X11 display \"%s\"", getenv("DISPLAY"));
     fw.preview = preview != 0;
@@ -266,10 +285,11 @@ int32_t fw_show(void) {
 int32_t fw_wait(int64_t timeout_ns) {
     if (!fw.display) return fw_fail("the wallpaper is not open");
     if (p_XPending(fw.display) == 0) {
-        struct pollfd fd = {.fd = ConnectionNumber(fw.display), .events = POLLIN};
+        struct pollfd from[] = {{.fd = ConnectionNumber(fw.display), .events = POLLIN},
+                                {.fd = waker, .events = POLLIN}};
         struct timespec limit = {.tv_sec = (time_t)(timeout_ns / 1000000000),
                                  .tv_nsec = (long)(timeout_ns % 1000000000)};
-        if (ppoll(&fd, 1, timeout_ns < 0 ? NULL : &limit, NULL) < 0 && errno != EINTR)
+        if (ppoll(from, 2, timeout_ns < 0 ? NULL : &limit, NULL) < 0 && errno != EINTR)
             return fw_fail("waiting for the desktop failed (%s)", strerror(errno));
     }
     int32_t noticed = FW_NOTHING;
@@ -302,5 +322,14 @@ int32_t fw_wait(int64_t timeout_ns) {
             return fw_fail("the wallpaper window was closed by another program");
         }
     }
-    return noticed;
+    if (noticed) {
+        fw.covered = noticed == FW_COVERED;
+        fw_video_pause(fw.covered);
+        return noticed; /* fw_wake still counts, so the video's news comes next */
+    }
+    uint64_t ignored;
+    if (read(waker, &ignored, sizeof ignored) < 0 && errno != EAGAIN)
+        return fw_fail("waiting for the video failed (%s)", strerror(errno));
+    int frame = fw_video_check();
+    return frame > 0 ? FW_FRAME : frame;
 }
