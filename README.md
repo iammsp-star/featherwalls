@@ -11,7 +11,8 @@ work. `workspace.blood` pins it too.
 |---|---|
 | Linux, X11 | Works on a virtual screen with software drawing. Not yet tried on a real graphics card |
 | Linux, Wayland | Not written yet, gives a clear error |
-| Windows 10 and 11 | The preview works on one Windows 11 PC with Intel UHD Graphics. The wallpaper behind the icons has only run in Wine so far |
+| Windows 11 | Works on one PC with Intel UHD Graphics and one screen. Several monitors have only been tried in Wine |
+| Windows 10 | Should work, never tried |
 | macOS | Not written yet. Never built or run there |
 
 ## Build and run
