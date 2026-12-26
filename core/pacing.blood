@@ -1,0 +1,89 @@
+/// Decides when to draw. It is handed the current time, so it never touches a clock.
+/// All times are in nanoseconds.
+namespace featherwall.core
+
+pub const SECOND: u64 = 1_000_000_000
+
+/// Animation time restarts after three hours. Graphics cards store it with few digits, so
+/// movement would become jerky if it grew for days.
+pub const WRAP: u64 = 10_800_000_000_000
+
+@derive(Copy, Eq, Show)
+pub struct Pacer {
+    /// When the next frame is due, or `.None` while paused.
+    priv next_frame: Option<u64>
+    priv last_tick: u64
+    /// Animation time collected up to `last_tick`.
+    priv elapsed: u64 = 0
+}
+
+/// How long the app may sleep.
+@derive(Copy, Eq, Show)
+pub enum Sleep {
+    /// Nothing to draw: sleep until the desktop wakes us.
+    UntilEvent
+    For { ns: u64 }
+}
+
+/// What `pace` decided.
+@derive(Copy, Eq, Show)
+pub struct Pace {
+    /// Use this one from now on.
+    pub pacer: Pacer
+    /// The animation time in seconds to draw now, or `.None` if no frame is due.
+    pub draw: Option<f32>
+}
+
+/// The first frame is due at once.
+pub fn Pacer.new(now: u64) -> Pacer {
+    Pacer { next_frame: .Some(now), last_tick: now }
+}
+
+/// The time one frame may take.
+pub fn frame_interval(fps: Fps) -> u64 {
+    SECOND / fps
+}
+
+/// Call after every wake-up. While paused, animation time stands still and no frame is due.
+/// Missed frames are skipped, never drawn in a burst.
+pub fn pace(p: Pacer, rate: FrameRate, now: u64) -> Pace {
+    match rate {
+        .Paused => {
+            if p.next_frame is .None { return Pace { pacer: p, draw: .None } }
+            Pace { pacer: Pacer { next_frame: .None, ..advance(p, now) }, draw: .None }
+        }
+        .Limit(fps) => {
+            let interval = frame_interval(fps)
+            let .Some(planned) = p.next_frame else {
+                // Waking up: the time spent paused does not count.
+                return draw_now(Pacer { last_tick: now, ..p }, now, now + interval)
+            }
+            // Also keeps a jumping clock or a new frame rate from causing a long wait.
+            let due = std.num.min(planned, now + interval)
+            if now < due {
+                return Pace { pacer: Pacer { next_frame: .Some(due), ..p }, draw: .None }
+            }
+            let next = if due + interval > now { due + interval } else { now + interval }
+            draw_now(p, now, next)
+        }
+    }
+}
+
+/// Ask again after drawing, because drawing takes time too.
+pub fn sleep_time(p: Pacer, now: u64) -> Sleep {
+    match p.next_frame {
+        .None => .UntilEvent
+        .Some(due) => .For(if due > now { due - now } else { 0 })
+    }
+}
+
+priv fn draw_now(p: Pacer, now: u64, next: u64) -> Pace {
+    let q = advance(p, now)
+    let seconds = (q.elapsed.to_f64() / SECOND.to_f64()).to_f32()
+    Pace { pacer: Pacer { next_frame: .Some(next), ..q }, draw: .Some(seconds) }
+}
+
+priv fn advance(p: Pacer, now: u64) -> Pacer {
+    if now <= p.last_tick { return p }
+    Pacer { elapsed: (p.elapsed + (now - p.last_tick)) % WRAP, last_tick: now, ..p }
+}

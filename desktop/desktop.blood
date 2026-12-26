@@ -22,7 +22,7 @@ pub service Desktop {
     fn set_shader(source: str) fails { DesktopError };
     /// The system, screen size and graphics device, for messages.
     fn describe() -> str;
-    fn wait(sleep: Sleep) -> Change fails { DesktopError };
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError };
     fn draw(seconds: f32) fails { DesktopError };
     fn close();
 }
@@ -50,7 +50,7 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
         let len = DesktopC.describe(mut out)
         text_from_c(out, len)
     }
-    fn wait(sleep: Sleep) -> Change fails { DesktopError } {
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError } {
         let code = DesktopC.wait(timeout_for_c(sleep))
         checked(code)?
         match code {
@@ -73,10 +73,10 @@ priv fn checked(code: i32) needs { DesktopC } fails { DesktopError } {
 }
 
 /// C uses a negative time for "no limit".
-priv fn timeout_for_c(sleep: Sleep) -> i64 {
+priv fn timeout_for_c(sleep: featherwall.core.Sleep) -> i64 {
     match sleep {
         .UntilEvent => -1
-        .For(ns) => std.num.min(ns, WRAP).to_i64()
+        .For(ns) => std.num.min(ns, featherwall.core.WRAP).to_i64()
     }
 }
 

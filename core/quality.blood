@@ -1,0 +1,59 @@
+/// Lowers the drawing resolution quickly when frames are slow and raises it slowly when there
+/// is room again. Like the pacer, it only sees numbers, so tests need no graphics card.
+namespace featherwall.core
+
+/// Percent of the screen's width and of its height. 50 draws a quarter of the pixels.
+pub type Scale = u64 where self >= 25 && self <= 100
+
+pub const MIN_SCALE: u64 = 25
+pub const MAX_SCALE: u64 = 100
+
+/// Percentage points gained per raise.
+pub const RAISE_STEP: u64 = 5
+
+/// Good frames in a row before a raise: 2 seconds at 24 frames per second.
+pub const CALM_FRAMES: u64 = 48
+
+/// Each slow frame adds 2 and each other frame takes 1 away, so three slow frames in a row lower
+/// the resolution, and so does every second frame being slow, but a single hiccup does not.
+priv const SLOW_WEIGHT: u64 = 2
+priv const STRAIN_LIMIT: u64 = 6
+
+/// A raise must be expected to use at most this percent of the frame's time. The gap up to 100
+/// keeps the resolution from bouncing up and down.
+priv const ROOM_PERCENT: u64 = 75
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Quality {
+    pub scale: Scale
+    priv strain: u64 = 0
+    priv calm: u64 = 0
+}
+
+pub fn Quality.new(scale: Scale) -> Quality {
+    Quality { scale }
+}
+
+/// Call after each drawn frame. `took` is how long drawing took, including the wait for the
+/// graphics card, and `interval` is the time one frame may take. Both are in nanoseconds.
+/// Lowering halves the scale, so even full resolution is at 25% after two steps.
+pub fn after_frame(q: Quality, took: u64, interval: u64) -> Quality {
+    if took > interval {
+        let strain = q.strain + SLOW_WEIGHT
+        if strain < STRAIN_LIMIT { return Quality { scale: q.scale, strain } }
+        return Quality.new(Scale(std.num.max(q.scale / 2, MIN_SCALE)))
+    }
+    let strain = if q.strain > 0 { q.strain - 1 } else { 0 }
+    let higher = std.num.min(q.scale + RAISE_STEP, MAX_SCALE)
+    if q.scale == MAX_SCALE || !has_room(q.scale, higher, took, interval) {
+        return Quality { scale: q.scale, strain }
+    }
+    if q.calm + 1 < CALM_FRAMES { return Quality { scale: q.scale, strain, calm: q.calm + 1 } }
+    Quality.new(Scale(higher))
+}
+
+/// Guesses the cost at the `higher` scale: drawing time grows with the number of pixels.
+priv fn has_room(scale: u64, higher: u64, took: u64, interval: u64) -> bool {
+    let expected = took.to_f64() * (higher * higher).to_f64() / (scale * scale).to_f64()
+    expected * 100.0 <= interval.to_f64() * ROOM_PERCENT.to_f64()
+}
