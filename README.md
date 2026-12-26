@@ -18,6 +18,7 @@ work. `workspace.blood` pins it too.
 You need Blood 0.0.23, Clang 16 or newer, and on Debian or Ubuntu `libx11-dev` and `libgl-dev`.
 
 ```sh
+blood pkg fetch   # once, downloads Blood's test library
 BLOOD_CPU=generic blood build featherwall.main -o build/featherwall
 build/featherwall
 ```
@@ -60,8 +61,8 @@ void main() {
 | `settings.blood` | Understands the settings file. Its first lines show an example | Not yet |
 | `playlist.blood` | Which wallpaper is showing | Not yet |
 
-`core/package.blood` has `caps: []`, so the compiler refuses any host access there.
-Its tests need no X11: `blood test core`. The first run downloads Blood's `verify` package.
+No function there has a `needs` list, which is how Blood marks access to the system. Keep it so.
+The tests need no X11: `blood test core`.
 
 ## Test
 
