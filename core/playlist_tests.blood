@@ -1,0 +1,43 @@
+namespace featherwall.core
+
+priv const MINUTE: u64 = 60 * SECOND
+
+test "wallpapers take turns and start over" {
+    let p = Playing.first(0)
+    let shown: Vec<u64> = []
+    for minute in 0..8 {
+        p = play(p, 3, 2 * MINUTE, minute * MINUTE)
+        shown.push(p.index)
+    }
+    assert shown == [0, 0, 1, 1, 2, 2, 0, 0]
+}
+
+test "0 minutes means never change" {
+    let p = Playing.first(0)
+    assert play(p, 3, 0, 9999 * MINUTE) == p
+}
+
+test "a long pause moves on by one, not by many" {
+    let p = play(Playing.first(0), 5, MINUTE, 600 * MINUTE)
+    assert p == Playing { index: 1, since: 600 * MINUTE }
+}
+
+test "skipping starts the full time again" {
+    let p = skip(Playing.first(0), 3, 30 * SECOND)
+    assert p == Playing { index: 1, since: 30 * SECOND }
+    assert play(p, 3, MINUTE, 80 * SECOND) == p
+    assert skip(Playing { index: 2, since: 0 }, 3, 5) == Playing.first(5)
+}
+
+test "empty, single and shortened lists are safe" {
+    let p = Playing.first(0)
+    assert play(p, 0, MINUTE, 5 * MINUTE) == p
+    assert skip(p, 0, 0) == p
+    assert play(p, 1, MINUTE, 5 * MINUTE) == p
+    assert play(Playing { index: 4, since: 0 }, 2, 0, 7) == Playing.first(7)
+}
+
+test "a clock that goes backwards changes nothing" {
+    let p = Playing.first(5 * MINUTE)
+    assert play(p, 3, MINUTE, 0) == p
+}

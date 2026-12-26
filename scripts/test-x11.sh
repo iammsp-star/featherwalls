@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Runs the real program on private virtual X11 screens and checks the result.
-# Needs: Xvfb openbox xterm xdotool xprop xwininfo xrandr and ImageMagick (import, convert, compare).
+# Needs: Xvfb openbox xterm xdotool wmctrl xprop xwininfo xrandr and ImageMagick (import, convert, compare).
 # Usage: blood build featherwall.main -o build/featherwall && scripts/test-x11.sh
 cd "$(dirname "$0")/.." || exit 1
 BIN=$PWD/build/featherwall
 TMP=$(mktemp -d)
 unset WAYLAND_DISPLAY
 export BIN TMP
-for tool in Xvfb openbox xterm xdotool xprop xwininfo xrandr import convert compare; do
+for tool in Xvfb openbox xterm xdotool wmctrl xprop xwininfo xrandr import convert compare; do
     command -v $tool >/dev/null || { echo "missing tool: $tool"; exit 1; }
 done
 [ -x "$BIN" ] || { echo "build the app first: $BIN is missing"; exit 1; }
@@ -78,6 +78,51 @@ test_pause() {
     check "resumes when uncovered ($((b - a)) ticks before, $((d - c)) after)" [ "$((d - c > 2))" = 1 ]
 }
 
+test_preview() {
+    screen 800x600
+    openbox >/dev/null 2>&1 &
+    sleep 1
+    local id a b wa wb name
+    start preview --preview --stats --fps 10 waves
+    id=$(xdotool search --name '^FeatherWall preview$' | head -1)
+    xprop -id "$id" >"$TMP/preview.props"
+    check "the preview starts maximized" has "$TMP/preview.props" "MAXIMIZED_VERT"
+    check "the preview is a normal window" [ "$(grep -c WINDOW_TYPE_DESKTOP "$TMP/preview.props")" = 0 ]
+    a=$(ticks $PID); wa=$(wakeups $PID); sleep 5; b=$(ticks $PID); wb=$(wakeups $PID)
+    # Software drawing uses real CPU time, so the limit is far above the cost but far below a busy loop.
+    check "it sleeps between frames ($((b - a)) of 500 CPU ticks, $((wb - wa)) sleeps in 5 s)" \
+        [ "$((b - a < 150 && wb - wa >= 45))" = 1 ]
+    check "stats show FPS, frame time and resolution" \
+        grep -Eq '^(9\.[5-9]|10\.[0-5]) FPS, [0-9]+\.[0-9] ms per frame, 50% resolution$' "$TMP/preview.log"
+    xdotool windowminimize "$id"; sleep 1
+    a=$(grep -c FPS "$TMP/preview.log"); wa=$(wakeups $PID); sleep 3
+    b=$(grep -c FPS "$TMP/preview.log"); wb=$(wakeups $PID)
+    check "a minimized preview stops drawing ($((wb - wa)) wake-ups in 3 s)" [ "$((a == b && wb - wa <= 2))" = 1 ]
+    xdotool windowmap "$id"; sleep 2.5
+    check "and goes on when it is back" [ "$(grep -c FPS "$TMP/preview.log")" -gt "$b" ]
+    xdotool windowfocus "$id" key Escape
+    wait $PID; local code=$?
+    check "Esc closes it (exit $code)" [ $code = 0 ]
+
+    for name in aurora waves stars; do
+        start "$name" --preview $name
+        import -window root "$TMP/$name.png"
+        check "$name draws a picture" [ "$(convert "$TMP/$name.png" -crop 700x500+50+50 -unique-colors -format %w info:)" -gt 100 ]
+        wmctrl -c "FeatherWall preview"; wait $PID; code=$?
+        check "$name: the close button works (exit $code)" [ $code = 0 ]
+    done
+
+    # This shader is green only at the expected resolution. Without a window manager the window
+    # keeps three quarters of the screen: 600x450, so half of it is 300x225.
+    pkill -P $BASHPID openbox; sleep 0.5
+    echo 'void main() { gl_FragColor = u_resolution == vec2(300.0, 225.0) ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }' >"$TMP/half.frag"
+    start half --preview "$TMP/half.frag"
+    import -window root "$TMP/half.png"
+    check "the shader runs at half the width and height" [ "$(pixel "$TMP/half.png" 300 225)" = "0 255 0" ]
+    check "the picture is stretched to the far corner" [ "$(pixel "$TMP/half.png" 598 1)" = "0 255 0" ]
+    kill $PID
+}
+
 test_fps() {
     screen 320x200
     local fps t0 ms
@@ -144,7 +189,7 @@ test_no_opengl() {
     done
 }
 
-for t in desktop pause fps errors no_opengl; do
+for t in desktop pause preview fps errors no_opengl; do
     ("test_$t") >"$TMP/result.$t" 2>&1 &
 done
 wait

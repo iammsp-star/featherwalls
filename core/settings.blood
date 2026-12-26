@@ -1,0 +1,95 @@
+/// Understands the text of the settings file. Reading the file itself is the app's job.
+///
+///     # Lines like this are ignored.
+///     fps = 24
+///     battery_fps = 10
+///     change_minutes = 30
+///     wallpaper = C:\Users\me\waves.frag
+///     wallpaper = stars.frag
+///
+/// Everything is optional. `wallpaper` may appear many times, and the order is the playlist.
+/// Values are taken as they are, without quotes, so Windows paths need no special care.
+namespace featherwall.core
+
+/// One week.
+pub const MAX_CHANGE_MINUTES: u64 = 10_080
+
+@derive(Eq, Show)
+pub struct Settings {
+    pub fps: Fps = 24
+    pub battery_fps: Fps = 10
+    /// Minutes until the next wallpaper of the playlist, 0 means never.
+    pub change_minutes: u64 = 30
+    /// Shader files in playing order. Empty means the built-in wallpaper.
+    pub wallpapers: Vec<str> = []
+}
+
+/// The first mistake in a settings file, in words for the user.
+@derive(Eq, Show)
+pub struct BadSettings {
+    /// Counted from 1.
+    pub line: u64
+    pub reason: str
+}
+
+pub fn parse_settings(text: str) -> Settings fails { BadSettings } {
+    let s = Settings {}
+    let used: Vec<str> = []
+    let line: u64 = 0
+    // Some Windows editors put an invisible mark at the start of a file.
+    let body = if text.starts_with(BYTE_ORDER_MARK) { text[BYTE_ORDER_MARK.len()..] } else { text }
+    for raw in body.lines() {
+        line += 1
+        let entry = raw.trim()
+        if entry.is_empty() || entry.starts_with("#") { continue }
+        let at = entry.find("=") catch {
+            NotFound { .. } => fail BadSettings { line, reason: "expected `name = value`, not `$entry`" }
+        }
+        let name = entry[..at].trim()
+        let value = entry[at + 1..].trim()
+        if name != "wallpaper" {
+            if used.contains(name) { fail BadSettings { line, reason: "`$name` is set twice" } }
+            used.push(name.clone())
+        }
+        if set(mut s, name, value) is .Some(reason) { fail BadSettings { line, reason } }
+    }
+    s
+}
+
+priv const BYTE_ORDER_MARK: str = "\u{feff}"
+
+/// Stores one value, or explains what is wrong with it.
+priv fn set(mut s: Settings, name: str, value: str) -> Option<str> {
+    match name {
+        "fps" => match number(value, 1, 60) {
+            .Some(n) => { s.fps = Fps(n); .None }
+            .None => out_of_range(name, value, 1, 60)
+        }
+        "battery_fps" => match number(value, 1, 60) {
+            .Some(n) => { s.battery_fps = Fps(n); .None }
+            .None => out_of_range(name, value, 1, 60)
+        }
+        "change_minutes" => match number(value, 0, MAX_CHANGE_MINUTES) {
+            .Some(n) => { s.change_minutes = n; .None }
+            .None => out_of_range(name, value, 0, MAX_CHANGE_MINUTES)
+        }
+        "wallpaper" => {
+            if value.is_empty() { return .Some("`wallpaper` needs a file name") }
+            s.wallpapers.push(value.clone())
+            .None
+        }
+        _ => .Some("there is no setting called `$name`")
+    }
+}
+
+priv fn number(value: str, low: u64, high: u64) -> Option<u64> {
+    let n = std.num.parse_u64(value) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    if n >= low && n <= high { .Some(n) } else { .None }
+}
+
+priv fn out_of_range(name: str, value: str, low: u64, high: u64) -> Option<str> {
+    .Some("`$name` must be a whole number from $low to $high, not `$value`")
+}

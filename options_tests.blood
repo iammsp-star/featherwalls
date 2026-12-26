@@ -4,14 +4,18 @@ test "options have safe defaults" {
     let o = cli.parse<Options>([])?
     assert o.fps == 30
     assert o.frames == 0
+    assert !o.preview
+    assert !o.stats
     assert o.wallpaper is .None
     assert o.problem() is .None
 }
 
 test "all options are read" {
-    let o = cli.parse<Options>(["--fps", "15", "--frames", "9", "a.frag"])?
+    let o = cli.parse<Options>(["--fps", "15", "--frames", "9", "--preview", "--stats", "a.frag"])?
     assert o.fps == 15
     assert o.frames == 9
+    assert o.preview
+    assert o.stats
     assert (o.wallpaper ?? "") == "a.frag"
 }
 

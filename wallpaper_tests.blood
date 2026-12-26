@@ -29,6 +29,14 @@ test "bad wallpaper files give a clear reason" {
     }
 }
 
-test "the built-in wallpaper passes our own rules" {
-    assert text_problem(BUILT_IN) is .None
+test "our own wallpapers pass our own rules" {
+    for shader in [BUILT_IN, AURORA, WAVES, STARS] {
+        assert text_problem(shader) is .None
+    }
+}
+
+test "names find our own wallpapers and nothing else" {
+    assert gallery().len() == GALLERY_NAMES.len()
+    assert gallery()[place_in_gallery("waves") ?? 0] == WAVES
+    assert place_in_gallery("waves.frag") is .None
 }
