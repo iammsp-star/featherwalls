@@ -28,7 +28,7 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
         if state.with_mutex({ mut s => s.refuse_shader }) { fail DesktopError { reason: "0:2(5): error" } }
     }
     fn describe() -> str { "Fake desktop on llvmpipe" }
-    fn wait(sleep: Sleep) -> Change fails { DesktopError } {
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError } {
         match sleep {
             .For(ns) => std.sys.Clock.TestControl.advance(std.time.nanos(ns))
             .UntilEvent => std.sys.Clock.TestControl.advance(std.time.seconds(60))

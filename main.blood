@@ -39,17 +39,23 @@ priv fn show(shader: str, o: Options) needs { Desktop, std.sys.Clock, std.sys.St
 
 /// Sleeps, reacts, draws, repeats. While covered it sleeps until the desktop wakes it.
 priv fn animate(o: Options) needs { Desktop, std.sys.Clock } fails { DesktopError } {
-    let clock = FrameClock.new(o.fps, std.sys.Clock.now())
+    let fps = featherwall.core.Fps(o.fps)
+    let pacer = featherwall.core.Pacer.new(std.sys.Clock.now())
+    let covered = false
     let drawn: u64 = 0
     while o.frames == 0 || drawn < o.frames {
-        let change = Desktop.wait(clock.sleep_time(std.sys.Clock.now()))?
+        let change = Desktop.wait(featherwall.core.sleep_time(pacer, std.sys.Clock.now()))?
         let now = std.sys.Clock.now()
         match change {
-            .Covered => clock.set_paused(true, now)
-            .Visible => clock.set_paused(false, now)
+            .Covered => covered = true
+            .Visible => covered = false
             .Nothing => ()
         }
-        if clock.take_frame(now) is .Some(seconds) {
+        // Nothing tells us about battery power yet.
+        let conditions = featherwall.core.Conditions { covered, on_battery: false }
+        let step = featherwall.core.pace(pacer, featherwall.core.frame_rate(conditions, fps, fps), now)
+        pacer = step.pacer
+        if step.draw is .Some(seconds) {
             Desktop.draw(seconds)?
             drawn += 1
         }

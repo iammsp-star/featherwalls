@@ -2,8 +2,8 @@ Package {
     name: "featherwall"
     version: "0.1.0"
     entry: "featherwall.main"
-    toolchain: "0.0.23"
     caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "featherwall.core", source: .Path { path: "core" } }]
     ffi: Ffi {
         symbols: ["fw_*"]
         common: Link { include_dirs: ["desktop"] }

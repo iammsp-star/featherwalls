@@ -1,0 +1,19 @@
+namespace featherwall.core
+
+test "covered pauses, battery slows down, otherwise full speed" {
+    let s = Settings {}
+    let cases: Vec<(bool, bool, FrameRate)> = [
+        (false, false, .Limit(24)),
+        (false, true, .Limit(10)),
+        (true, false, .Paused),
+        (true, true, .Paused),
+    ]
+    for (covered, on_battery, want) in cases {
+        assert frame_rate(Conditions { covered, on_battery }, s.fps, s.battery_fps) == want
+    }
+}
+
+test "battery power never speeds the wallpaper up" {
+    let on_battery = Conditions { covered: false, on_battery: true }
+    assert frame_rate(on_battery, 5, 10) == .Limit(5)
+}
