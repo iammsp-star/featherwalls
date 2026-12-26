@@ -1,7 +1,8 @@
 # Can Blood do what FeatherWall needs?
 
-Small throwaway programs for Blood 0.0.23. They are not part of the app. Each window shows the colour
-`#336699` for a few seconds and then closes.
+Small throwaway programs for Blood 0.0.23. They are not part of the app. Each window is blue
+(`#336699`) for a few seconds and then closes. OpenGL paints orange (`#CC6633`) over the blue, so orange
+proves that its picture reached the screen.
 
 | Folder | What it tries | C code |
 |---|---|---|

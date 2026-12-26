@@ -1,5 +1,5 @@
 /// One plain coloured window behind the desktop icons on Windows 10 and 11, with no C file.
-/// `winwall` lets Windows paint it. `winwall gl` paints it with an OpenGL 2.1 shader instead.
+/// `winwall` lets Windows paint it blue. `winwall gl` paints it orange with an OpenGL 2.1 shader.
 namespace winwall
 
 /// A window, module, brush, device context or OpenGL context: Windows owns what it stands for.
@@ -151,7 +151,7 @@ fn paint_gl(w: Handle) -> str needs { Gl } {
     let create_shader = Gl.address(c"glCreateShader")
     if create_shader == 0 { return "OpenGL $version on $device has no shaders" }
     let shader = Gl.call_create_shader(create_shader, 0x8B30)
-    let text: [u64; 1] = [c"#version 120\nvoid main() { gl_FragColor = vec4(0.2, 0.4, 0.6, 1.0); }".as_ptr()]
+    let text: [u64; 1] = [c"#version 120\nvoid main() { gl_FragColor = vec4(0.8, 0.4, 0.2, 1.0); }".as_ptr()]
     Gl.call_source(Gl.address(c"glShaderSource"), shader, 1, text, .None)
     Gl.call_with(Gl.address(c"glCompileShader"), shader)
     let program = Gl.call_create_program(Gl.address(c"glCreateProgram"))
@@ -195,7 +195,7 @@ fn wallpaper(gl: bool, seconds: u64) -> str needs { Win, Gl, std.sys.Stdio } {
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
-    let gl = args.len() > 1 && args[1] == "gl"
+    let gl = args.len() > 0 && args[0] == "gl"
     provide { std.Unsafe } {
         // Unsafe, because Blood cannot check a call through an address from the driver.
         provide { Win, Gl } { std.sys.Stdio.eprintln(wallpaper(gl, 20)) }

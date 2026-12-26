@@ -1,5 +1,5 @@
 /// One plain coloured window behind the desktop icons on Linux X11, with no C file.
-/// The colour is painted by OpenGL 2.1, to prove that Blood can call it.
+/// An OpenGL 2.1 shader paints it orange. The window itself is blue, so orange proves the shader drew.
 namespace x11wall
 
 /// A `Display *`, `XVisualInfo *` or `GLXContext`: C owns what it points to.
@@ -40,7 +40,7 @@ const XA_ATOM: u64 = 4
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000
 const GL_FRAGMENT_SHADER: u32 = 0x8B30
 const GL_LINK_STATUS: u32 = 0x8B82
-const SHADER: std.ffi.CStr = c"#version 120\nvoid main() { gl_FragColor = vec4(0.2, 0.4, 0.6, 1.0); }"
+const SHADER: std.ffi.CStr = c"#version 120\nvoid main() { gl_FragColor = vec4(0.8, 0.4, 0.2, 1.0); }"
 const GL_VERSION: u32 = 0x1F02
 
 fn wallpaper() -> str needs { X, std.sys.Clock } {
