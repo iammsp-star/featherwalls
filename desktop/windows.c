@@ -2,6 +2,7 @@
  * windows_screens.c has the windows behind the desktop icons, windows_tray.c the controls. */
 #include "windows_parts.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wtsapi32.h>
 
