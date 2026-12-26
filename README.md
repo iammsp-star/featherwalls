@@ -11,7 +11,7 @@ work. `workspace.blood` pins it too.
 |---|---|
 | Linux, X11 | Works on a virtual screen with software drawing. Not yet tried on a real graphics card |
 | Linux, Wayland | Not written yet, gives a clear error |
-| Windows | Only `--preview`. Tried with Wine and software drawing, not yet on real Windows |
+| Windows | Only `--preview`. Works on one Windows 11 PC with Intel UHD Graphics |
 | macOS | Not written yet. Never built or run there |
 
 ## Build and run
