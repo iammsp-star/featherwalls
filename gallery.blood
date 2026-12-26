@@ -3,14 +3,20 @@
 /// They measure in screen heights, so they look the same at every resolution.
 namespace featherwall
 
-/// Finds one of FeatherWall's own wallpapers.
-pub fn named_wallpaper(name: str) -> Option<str> {
-    match name {
-        "aurora" => .Some(AURORA.clone())
-        "waves" => .Some(WAVES.clone())
-        "stars" => .Some(STARS.clone())
-        _ => .None
+/// The names of FeatherWall's own wallpapers, in the order of `gallery`.
+pub const GALLERY_NAMES: [str; 4] = ["dusk", "aurora", "waves", "stars"]
+
+/// FeatherWall's own wallpapers, in the order in which "next" shows them.
+pub fn gallery() -> Vec<str> {
+    [BUILT_IN.clone(), AURORA.clone(), WAVES.clone(), STARS.clone()]
+}
+
+/// The place in the gallery of the wallpaper called `name`.
+pub fn place_in_gallery(name: str) -> Option<u64> {
+    for i in 0..GALLERY_NAMES.len() {
+        if GALLERY_NAMES[i] == name { return .Some(i) }
     }
+    .None
 }
 
 pub const AURORA: str = r"

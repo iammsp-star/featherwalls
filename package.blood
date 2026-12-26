@@ -14,9 +14,15 @@ Package {
         }
         macos: Link { c_sources: ["desktop/unsupported.c"], c_flags: ["-std=c11"] }
         windows: Link {
-            c_sources: ["desktop/windows.c", "desktop/picture.c"]
+            c_sources: [
+                "desktop/windows.c"
+                "desktop/windows_screens.c"
+                "desktop/windows_tray.c"
+                "desktop/picture.c"
+            ]
             c_flags: ["-std=c11"]
-            libs: ["user32", "gdi32", "opengl32"]
+            libs: ["user32", "gdi32", "opengl32", "advapi32", "shell32", "dwmapi", "wtsapi32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }
 }

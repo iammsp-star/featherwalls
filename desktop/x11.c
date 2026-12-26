@@ -208,7 +208,8 @@ static int is_set(const char *name) {
     return value && *value;
 }
 
-int32_t fw_open(int32_t preview) {
+int32_t fw_open(int32_t preview, const uint8_t *login, size_t len) {
+    (void)login, (void)len; /* starting at login is not written yet */
     if (fw.display) return fw_fail("the wallpaper is already open");
     if (is_set("WAYLAND_DISPLAY"))
         return fw_fail("Wayland is not supported yet. For now, log in to an X11 session");
@@ -248,6 +249,11 @@ size_t fw_describe(uint8_t *out, size_t cap) {
              DisplayHeight(fw.display, screen), picture);
     return fw_copy(text, out, cap);
 }
+
+int32_t fw_draw(float seconds, int32_t percent) { return fw_picture_draw(seconds, percent); }
+
+/* Errors also go to the terminal, which is enough here. */
+void fw_alert(const uint8_t *text, size_t len) { (void)text, (void)len; }
 
 int32_t fw_show(void) {
     if (!fw.context) return fw_fail("the wallpaper is not open");

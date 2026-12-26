@@ -14,6 +14,8 @@ priv struct FakeState {
     finished: u64 = 0
     shown: u64 = 0
     refuse_shader: bool = false
+    login: str = ""
+    alerts: Vec<str> = []
 }
 
 priv service FakeDesktop {
@@ -25,14 +27,20 @@ priv service FakeDesktop {
     /// Whether it was a preview, and the last frame's resolution in percent.
     fn how() -> (bool, featherwall.core.Scale);
     fn shader() -> str;
+    /// The options for starting at login.
+    fn login() -> str;
+    fn alerts() -> Vec<str>;
     /// Frames shown, frames waited for.
     fn output() -> (u64, u64);
 }
 
 priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl } {
     let state: Shared<Mutex<FakeState>> = Shared.new_mutex<FakeState>(FakeState {})
-    fn open(place: Place) fails { DesktopError } {
-        state.with_mutex { mut s => s.preview = place == .Preview }
+    fn open(place: Place, login: str) fails { DesktopError } {
+        state.with_mutex { mut s =>
+            s.preview = place == .Preview
+            s.login = login.clone()
+        }
         if state.with_mutex({ mut s => s.refuse_open }) { fail DesktopError { reason: "no driver" } }
     }
     fn set_shader(source: str) fails { DesktopError } {
@@ -58,6 +66,9 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
     }
     fn finish() { state.with_mutex { mut s => s.finished += 1 } }
     fn show() fails { DesktopError } { state.with_mutex { mut s => s.shown += 1 } }
+    fn alert(message: str) { state.with_mutex { mut s => s.alerts.push(message.clone()) } }
+    fn login() -> str { state.with_mutex { mut s => s.login.clone() } }
+    fn alerts() -> Vec<str> { state.with_mutex { mut s => s.alerts.clone() } }
     fn close() { state.with_mutex { mut s => s.closed += 1 } }
     fn plan(changes: Vec<Change>) { state.with_mutex { mut s => s.changes = changes.clone() } }
     fn refuse(open: bool, shader: bool) {
@@ -106,6 +117,7 @@ test "problems end with a message, not a crash" {
         assert said.contains("no such file")
         assert said.contains("no driver")
         assert said.contains("0:2(5): error")
+        assert FakeDesktop.alerts().len() == 4
         // Only the run that opened the desktop closed it.
         assert FakeDesktop.seen() == (0, 0, 1)
     }
@@ -149,5 +161,56 @@ test "stats are printed once a second and skip the pause" {
         assert said.lines().filter({ line => line.contains("FPS") }).len() == 2
         assert said.lines().filter({ line => line.contains("20.0 FPS, 0.0 ms per frame, 50% resolution") }).len() == 2
         assert FakeDesktop.output() == (45, 45)
+    }
+}
+
+test "next shows the wallpapers in turn and starts over" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        FakeDesktop.plan([.Nothing, .Next])
+        assert run(options(30, 2, .Some("waves"))) == 0
+        assert FakeDesktop.shader() == STARS
+        FakeDesktop.plan([.Nothing, .Next, .Next])
+        assert run(options(30, 3, .Some("waves"))) == 0
+        assert FakeDesktop.shader() == BUILT_IN
+    }
+}
+
+test "the user's own file comes first, then the built-in ones" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/my own.frag", std.bytes.of_str("void main() {}"))?
+        assert run(options(20, 1, .Some("/my own.frag"))) == 0
+        assert FakeDesktop.shader() == "void main() {}"
+        assert FakeDesktop.login() == "--fps 20 \"/my own.frag\""
+        FakeDesktop.plan([.Next])
+        assert run(options(20, 1, .Some("/my own.frag"))) == 0
+        assert FakeDesktop.shader() == BUILT_IN
+    }
+}
+
+test "starting at login keeps the speed and the wallpaper" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run(options(15, 1, .None)) == 0
+        assert FakeDesktop.login() == "--fps 15"
+        assert run(options(15, 1, .Some("waves"))) == 0
+        assert FakeDesktop.login() == "--fps 15 waves"
+    }
+}
+
+test "while paused only a new wallpaper or a lost frame is drawn, once" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Draws: Next, Redraw, then Resumed. The two Nothings draw none.
+        FakeDesktop.plan([.Paused, .Nothing, .Next, .Nothing, .Redraw, .Resumed])
+        assert run(options(30, 3, .None)) == 0
+        assert FakeDesktop.seen() == (3, 5, 1)
+        assert FakeDesktop.shader() == AURORA
+    }
+}
+
+test "a lost frame waits until the desktop is visible, and pause outlasts being covered" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Only two draws: the lost frame once visible, and one after Resumed.
+        FakeDesktop.plan([.Paused, .Covered, .Redraw, .Nothing, .Visible, .Nothing, .Resumed])
+        assert run(options(30, 2, .None)) == 0
+        assert FakeDesktop.seen() == (2, 6, 1)
     }
 }

@@ -91,7 +91,7 @@ static struct {
     int started;
     int width, height; /* of the window */
     GLuint wallpaper, stretch, buffer;
-    GLint u_time, u_resolution, u_window;
+    GLint u_time, u_resolution, u_window, u_part, u_texture;
     GLuint target, texture; /* the small picture */
     int target_width, target_height;
     int checked_first_frame;
@@ -252,19 +252,28 @@ int32_t fw_set_shader(const uint8_t *source, size_t len) {
 
 /* ---- Drawing ---- */
 
-/* Makes the texture for the small picture, or gives it a new size. */
+/* Makes the texture for the small picture, or a bigger one if it no longer fits. It never shrinks,
+ * so monitors of different sizes can share it. */
 static int prepare_target(int width, int height) {
-    if (pic.target_width == width && pic.target_height == height) return 0;
+    if (pic.target_width >= width && pic.target_height >= height) return 0;
+    if (width < pic.target_width) width = pic.target_width;
+    if (height < pic.target_height) height = pic.target_height;
     if (!p_glGenFramebuffers)
         return fw_fail("this graphics driver cannot draw at a lower resolution");
     if (!pic.target) {
         const char *text[] = {"#version 120\nuniform sampler2D u_picture;\nuniform vec2 u_window;\n"
+                              "uniform vec2 u_part;\nuniform vec2 u_texture;\n"
                               "void main() {\n"
-                              "    gl_FragColor = texture2D(u_picture, gl_FragCoord.xy / u_window);\n"
+                              "    vec2 at = gl_FragCoord.xy / u_window * u_part;\n"
+                              /* Stops the blending at the edge of the part that we use. */
+                              "    at = clamp(at, vec2(0.5), u_part - 0.5);\n"
+                              "    gl_FragColor = texture2D(u_picture, at / u_texture);\n"
                               "}\n"};
         pic.stretch = build(1, text, NULL);
         if (!pic.stretch) return -1;
         pic.u_window = p_glGetUniformLocation(pic.stretch, "u_window");
+        pic.u_part = p_glGetUniformLocation(pic.stretch, "u_part");
+        pic.u_texture = p_glGetUniformLocation(pic.stretch, "u_texture");
         p_glGenFramebuffers(1, &pic.target);
         p_glGenTextures(1, &pic.texture);
         p_glBindTexture(GL_TEXTURE_2D, pic.texture);
@@ -300,7 +309,7 @@ static int part(int length, int percent) {
     return n > 0 ? n : 1;
 }
 
-int32_t fw_draw(float seconds, int32_t percent) {
+int fw_picture_draw(float seconds, int32_t percent) {
     if (!pic.wallpaper) return fw_fail("no wallpaper is loaded");
     if (percent < 1 || percent > 100) return fw_fail("%d%% is not a usable resolution", (int)percent);
     if (percent == 100) {
@@ -314,6 +323,8 @@ int32_t fw_draw(float seconds, int32_t percent) {
         p_glViewport(0, 0, pic.width, pic.height);
         p_glUseProgram(pic.stretch);
         p_glUniform2f(pic.u_window, (GLfloat)pic.width, (GLfloat)pic.height);
+        p_glUniform2f(pic.u_part, (GLfloat)width, (GLfloat)height);
+        p_glUniform2f(pic.u_texture, (GLfloat)pic.target_width, (GLfloat)pic.target_height);
         p_glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     if (!pic.checked_first_frame) { /* asking makes the CPU wait, so only ask once */

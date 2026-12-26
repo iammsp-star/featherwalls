@@ -9,6 +9,8 @@ pub type Fps = u64 where self >= 1 && self <= 60
 pub struct Conditions {
     /// Other windows hide the wallpaper completely.
     pub covered: bool
+    /// The user pressed pause.
+    pub paused: bool
     pub on_battery: bool
 }
 
@@ -19,10 +21,10 @@ pub enum FrameRate {
     Limit { fps: Fps }
 }
 
-/// Covered beats everything. Battery power only ever slows the wallpaper down, even if the user
+/// Covered and paused beat everything. Battery power only ever slows the wallpaper down, even if the user
 /// set a battery speed above the normal one.
 pub fn frame_rate(now: Conditions, fps: Fps, battery_fps: Fps) -> FrameRate {
-    if now.covered {
+    if now.covered || now.paused {
         .Paused
     } else if now.on_battery && battery_fps < fps {
         .Limit(battery_fps)

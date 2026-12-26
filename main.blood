@@ -2,7 +2,7 @@
 namespace featherwall
 
 /// Half the width and half the height, so a quarter of the pixels.
-priv const PREVIEW_SCALE: featherwall.core.Scale = 50
+priv const LOW_SCALE: featherwall.core.Scale = 50
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let o = cli.parse<Options>(std.os.args()) catch { u => return cli.report(u) }
@@ -11,73 +11,121 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
     }
 }
 
+/// The wallpapers to show and which of them comes first.
+priv struct Playlist {
+    shaders: Vec<str>
+    first: u64
+}
+
 /// Runs the app and returns its exit status: 0 fine, 1 something failed, 2 bad options.
 priv fn run(o: Options) -> u8 needs { Desktop, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     if o.problem() is .Some(why) {
-        std.sys.Stdio.eprintln("featherwall: $why")
+        report(why)
         return 2
     }
     try {
         // Load the file first, so a wrong path fails before a window appears.
-        let shader = choose_wallpaper(o)?
-        show(shader, o)?
+        let playlist = choose_wallpapers(o)?
+        show(playlist, o)?
         0
     } catch {
-        BadWallpaper { reason } => { std.sys.Stdio.eprintln("featherwall: $reason"); 1 }
-        DesktopError { reason } => { std.sys.Stdio.eprintln("featherwall: $reason"); 1 }
+        BadWallpaper { reason } => { report(reason); 1 }
+        DesktopError { reason } => { report(reason); 1 }
     }
 }
 
-/// Names win over files, so a file called `waves` must be written as `./waves`.
-priv fn choose_wallpaper(o: Options) -> str needs { std.sys.Fs } fails { BadWallpaper } {
-    let .Some(wanted) = o.wallpaper else {
-        return if o.preview { AURORA.clone() } else { BUILT_IN.clone() }
-    }
-    if named_wallpaper(wanted) is .Some(shader) { return shader }
-    load_wallpaper(wanted)?
+priv fn report(problem: str) needs { Desktop, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("featherwall: $problem")
+    Desktop.alert(problem)
 }
 
-priv fn show(shader: str, o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
-    Desktop.open(if o.preview { .Preview } else { .Desktop })?
+/// Names win over files, so a file called `waves` must be written as `./waves`. The user's own file
+/// comes before FeatherWall's wallpapers.
+priv fn choose_wallpapers(o: Options) -> Playlist needs { std.sys.Fs } fails { BadWallpaper } {
+    let wanted = o.wallpaper ?? (if o.preview { "aurora" } else { "dusk" })
+    if place_in_gallery(wanted) is .Some(first) { return Playlist { shaders: gallery(), first } }
+    let shaders: Vec<str> = [load_wallpaper(wanted)?]
+    for shader in gallery() { shaders.push(shader.clone()) }
+    Playlist { shaders, first: 0 }
+}
+
+/// The options that show the same wallpaper again at login. Windows starts us in another folder
+/// then, so a file needs its whole path.
+priv fn login_options(o: Options) -> str needs { std.sys.Fs } {
+    let .Some(wanted) = o.wallpaper else { return "--fps ${o.fps}" }
+    if place_in_gallery(wanted) is .Some(_) { return "--fps ${o.fps} $wanted" }
+    let path = std.sys.Fs.resolve(wanted) catch {
+        std.sys.IoError { .. } => wanted.clone()
+    }
+    "--fps ${o.fps} \"$path\""
+}
+
+priv fn show(playlist: Playlist, o: Options) needs { Desktop, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { DesktopError } {
+    Desktop.open(if o.preview { .Preview } else { .Desktop }, login_options(o))?
     defer Desktop.close()
-    Desktop.set_shader(shader)?
+    Desktop.set_shader(playlist.shaders[playlist.first])?
     let about = Desktop.describe()
     std.sys.Stdio.eprintln("featherwall: $about, at most ${o.fps} frames per second. ${how_to_stop(o)}")
     if is_software(about) {
         std.sys.Stdio.eprintln("featherwall: warning: no graphics driver found, so the processor draws everything. This is slow. Try a lower --fps.")
     }
-    animate(o)?
+    animate(playlist, o)?
 }
 
 priv fn how_to_stop(o: Options) -> str {
-    if o.preview { "Press Esc in the window to close it." } else { "Press Ctrl+C to stop." }
+    if o.preview { return "Press Esc in the window to close it." }
+    if std.os.target() is .Windows { return "Its icon near the clock has a menu." }
+    "Press Ctrl+C to stop."
 }
 
-/// Sleeps, reacts, draws, repeats. While covered it sleeps until the desktop wakes it.
-priv fn animate(o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
+/// Only Windows draws the real wallpaper at a low resolution so far.
+priv fn resolution(o: Options) -> featherwall.core.Scale {
+    if o.preview || std.os.target() is .Windows { return LOW_SCALE }
+    featherwall.core.Scale(featherwall.core.MAX_SCALE)
+}
+
+/// Sleeps, reacts, draws, repeats. While covered or paused it sleeps until the desktop
+/// wakes it.
+priv fn animate(playlist: Playlist, o: Options) needs { Desktop, std.sys.Clock, std.sys.Stdio } fails { DesktopError } {
     let fps = featherwall.core.Fps(o.fps)
-    let scale = if o.preview { PREVIEW_SCALE } else { featherwall.core.Scale(featherwall.core.MAX_SCALE) }
+    let scale = resolution(o)
     let stats = Stats.new()
     let pacer = featherwall.core.Pacer.new(std.sys.Clock.now())
-    let covered = false
+    let playing = featherwall.core.Playing { index: playlist.first, since: std.sys.Clock.now() }
+    // Nothing tells us about battery power yet.
+    let conditions = featherwall.core.Conditions { covered: false, paused: false, on_battery: false }
+    let last: f32 = 0.0 // animation time of the last frame
+    let redraw = false // draw that frame once more, even while paused
     let drawn: u64 = 0
     while o.frames == 0 || drawn < o.frames {
         let change = Desktop.wait(featherwall.core.sleep_time(pacer, std.sys.Clock.now()))?
         let now = std.sys.Clock.now()
         match change {
             .Covered => {
-                covered = true
+                conditions.covered = true
                 stats = Stats.new() // the pause must not count as slow frames
             }
-            .Visible => covered = false
+            .Visible => conditions.covered = false
+            .Paused => {
+                conditions.paused = true
+                stats = Stats.new()
+            }
+            .Resumed => conditions.paused = false
+            .Next => {
+                playing = featherwall.core.skip(playing, playlist.shaders.len(), now)
+                Desktop.set_shader(playlist.shaders[playing.index])?
+                redraw = true
+            }
+            .Redraw => redraw = true
             .Closed => return
             .Nothing => ()
         }
-        // Nothing tells us about battery power yet.
-        let conditions = featherwall.core.Conditions { covered, on_battery: false }
         let step = featherwall.core.pace(pacer, featherwall.core.frame_rate(conditions, fps, fps), now)
         pacer = step.pacer
-        if step.draw is .Some(seconds) {
+        let due: Option<f32> = if redraw && !conditions.covered { .Some(step.draw ?? last) } else { step.draw }
+        if due is .Some(seconds) {
+            last = seconds
+            redraw = false
             Desktop.draw(seconds, scale)?
             if o.stats {
                 Desktop.finish()

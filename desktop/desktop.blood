@@ -14,8 +14,14 @@ pub enum Change {
     /// Other windows hide the wallpaper completely.
     Covered
     Visible
-    /// The user closed the preview window.
+    /// The user closed the preview window or quit.
     Closed
+    /// The user wants the next wallpaper.
+    Next
+    Paused
+    Resumed
+    /// The last frame got lost, so draw one even while paused.
+    Redraw
 }
 
 /// Where the wallpaper appears.
@@ -28,8 +34,8 @@ pub enum Place {
 }
 
 pub service Desktop {
-    /// Opens an empty window for the wallpaper.
-    fn open(place: Place) fails { DesktopError };
+    /// Opens an empty window for the wallpaper. `login` has the options for starting at login.
+    fn open(place: Place, login: str) fails { DesktopError };
     fn set_shader(source: str) fails { DesktopError };
     /// The system and graphics device, for messages.
     fn describe() -> str;
@@ -40,12 +46,14 @@ pub service Desktop {
     fn finish();
     /// Shows the frame that `draw` made.
     fn show() fails { DesktopError };
+    /// Shows an error in a window if there is no terminal to read it in.
+    fn alert(message: str);
     fn close();
 }
 
 /// The C functions in `desktop.h`.
 extern service DesktopC {
-    priv fn open(preview: i32) -> i32 = "fw_open"
+    priv fn open(preview: i32, login: [u8]) -> i32 = "fw_open"
     priv fn set_shader(source: [u8]) -> i32 = "fw_set_shader"
     priv fn wait(timeout_ns: i64) -> i32 = "fw_wait"
     priv fn draw(seconds: f32, percent: i32) -> i32 = "fw_draw"
@@ -53,14 +61,15 @@ extern service DesktopC {
     priv fn show() -> i32 = "fw_show"
     priv fn describe(mut out: [u8]) -> u64 = "fw_describe"
     priv fn error(mut out: [u8]) -> u64 = "fw_error"
+    priv fn alert(text: [u8]) = "fw_alert"
     priv fn close() = "fw_close"
 }
 
 priv const TEXT_BYTES: u64 = 4096
 
 pub layer Desktop.Native: Desktop needs { DesktopC } {
-    fn open(place: Place) fails { DesktopError } {
-        checked(DesktopC.open(if place == .Preview { 1 } else { 0 }))?
+    fn open(place: Place, login: str) fails { DesktopError } {
+        checked(DesktopC.open(if place == .Preview { 1 } else { 0 }, std.bytes.of_str(login)))?
     }
     fn set_shader(source: str) fails { DesktopError } {
         checked(DesktopC.set_shader(std.bytes.of_str(source)))?
@@ -77,6 +86,10 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
             1 => .Covered
             2 => .Visible
             3 => .Closed
+            4 => .Next
+            5 => .Paused
+            6 => .Resumed
+            7 => .Redraw
             _ => .Nothing
         }
     }
@@ -85,6 +98,7 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
     }
     fn finish() { DesktopC.finish() }
     fn show() fails { DesktopError } { checked(DesktopC.show())? }
+    fn alert(message: str) { DesktopC.alert(std.bytes.of_str(message)) }
     fn close() { DesktopC.close() }
 }
 

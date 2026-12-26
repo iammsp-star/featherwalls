@@ -36,7 +36,7 @@ test "our own wallpapers pass our own rules" {
 }
 
 test "names find our own wallpapers and nothing else" {
-    assert (named_wallpaper("waves") ?? "") == WAVES
-    assert named_wallpaper("Waves") is .None
-    assert named_wallpaper("./waves") is .None
+    assert gallery().len() == GALLERY_NAMES.len()
+    assert gallery()[place_in_gallery("waves") ?? 0] == WAVES
+    assert place_in_gallery("waves.frag") is .None
 }

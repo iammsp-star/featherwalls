@@ -9,6 +9,7 @@ void *fw_find_gl(const char *name);
 /* From picture.c. Call start once an OpenGL context is current, and stop before it goes away. */
 int fw_picture_start(void);
 void fw_picture_resize(int width, int height);
+int fw_picture_draw(float seconds, int32_t percent);
 void fw_picture_stop(void);
 /* Writes text such as "OpenGL 4.6 on Some Card". */
 void fw_picture_describe(char *out, size_t cap);
