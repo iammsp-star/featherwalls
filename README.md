@@ -152,9 +152,10 @@ The scripts run the built app on private virtual screens.
 
 ## Known limits
 
-- Videos have been tested on virtual Linux screens and in Wine, always decoded by the processor. Not
-  yet tried: a real Windows PC, and decoding by the graphics card.
-- The last picture of a video stays up to about 10 ms too long where the loop starts over.
+- Videos: many MP4 files hold their last picture up to about 50 ms too long where the loop starts
+  over, because the decoder has to refill. The WebM test video showed no such dip on a Windows PC.
+- Videos need more memory than shaders: at 1920x1080 up to 250 MB on a Windows PC, against 61 MB.
+- Linux: decoding videos with the graphics card has not been tried.
 - Linux: it pauses only when X11 reports the wallpaper as fully covered. Desktops with window effects
   (a compositor) usually never report that, so there it keeps drawing.
 - Linux: several monitors share one stretched wallpaper. The menu and starting at login are missing.
