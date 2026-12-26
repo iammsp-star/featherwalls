@@ -11,7 +11,8 @@ work. `workspace.blood` pins it too.
 |---|---|
 | Linux, X11 | Works on a virtual screen with software drawing. Not yet tried on a real graphics card |
 | Linux, Wayland | Not written yet, gives a clear error |
-| Windows, macOS | Not written yet. Never built or run there |
+| Windows | Only `--preview`. Tried with Wine and software drawing, not yet on real Windows |
+| macOS | Not written yet. Never built or run there |
 
 ## Build and run
 
@@ -28,6 +29,30 @@ build/featherwall
 ```sh
 build/featherwall --fps 20 my-wallpaper.frag
 ```
+
+On Windows, build with `-o build/featherwall.exe`.
+
+## Preview
+
+```sh
+build/featherwall --preview --stats waves
+```
+
+This opens a normal window that starts maximized. Esc or the close button ends it. FeatherWall comes
+with `aurora`, `waves` and `stars`; without a name you get `aurora`. These names and `--stats` also
+work without `--preview`.
+
+The preview draws each frame once at 50% of the window's width and height, which is a quarter of the
+pixels, and stretches it to fill the window. Between frames the app sleeps.
+
+`--stats` prints a line every second:
+
+```
+30.0 FPS, 4.1 ms per frame, 50% resolution
+```
+
+The frame time is the average time to draw one frame, without the sleep. To measure it, `--stats`
+waits for the graphics card after every frame, so leave it off in daily use.
 
 ## Make a wallpaper
 
@@ -48,8 +73,10 @@ void main() {
 | `main.blood` | Starts the app and runs the draw loop |
 | `options.blood` | Command-line options |
 | `wallpaper.blood` | Reads and checks wallpaper files |
+| `gallery.blood` | FeatherWall's own wallpapers: aurora, waves and stars |
+| `stats.blood` | Counts frames for `--stats` |
 | `core/` | All decisions, as pure functions: no files, clock or graphics |
-| `desktop/` | **All** system-specific code: a Blood service and one C file per system |
+| `desktop/` | **All** system-specific code: a Blood service, one C file per system, and `picture.c`, which draws with OpenGL on all of them |
 
 ## The core package
 
