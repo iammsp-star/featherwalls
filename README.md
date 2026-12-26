@@ -61,8 +61,10 @@ The script runs the built app on private virtual screens.
 
 ## Known limits
 
-- It pauses only when X11 reports the wallpaper as fully covered. Desktops with window effects
-  (a compositor) usually never report that, so there it keeps drawing.
+- With window effects (a compositor), it pauses only when the active window is fullscreen and
+  fills the whole screen. Behind maximized windows, or if only one of several monitors is
+  covered, it keeps drawing.
+- It also pauses behind a see-through fullscreen window, so the wallpaper stands still there.
 - Several monitors share one stretched wallpaper.
 
 ## License

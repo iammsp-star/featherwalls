@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Runs the real program on private virtual X11 screens and checks the result.
-# Needs: Xvfb openbox xterm xdotool xprop xwininfo xrandr and ImageMagick (import, convert, compare).
+# Needs: Xvfb openbox picom xterm xdotool wmctrl xprop xwininfo xrandr and ImageMagick (import, convert, compare).
 # Usage: blood build featherwall.main -o build/featherwall && scripts/test-x11.sh
 cd "$(dirname "$0")/.." || exit 1
 BIN=$PWD/build/featherwall
 TMP=$(mktemp -d)
 unset WAYLAND_DISPLAY
 export BIN TMP
-for tool in Xvfb openbox xterm xdotool xprop xwininfo xrandr import convert compare; do
+for tool in Xvfb openbox picom xterm xdotool wmctrl xprop xwininfo xrandr import convert compare; do
     command -v $tool >/dev/null || { echo "missing tool: $tool"; exit 1; }
 done
 [ -x "$BIN" ] || { echo "build the app first: $BIN is missing"; exit 1; }
@@ -78,6 +78,77 @@ test_pause() {
     check "resumes when uncovered ($((b - a)) ticks before, $((d - c)) after)" [ "$((d - c > 2))" = 1 ]
 }
 
+# Drawing wakes the app for every frame; pausing leaves it asleep.
+frames_in_2s() { local a; a=$(wakeups "$PID"); sleep 2; echo $(($(wakeups "$PID") - a)); }
+keeps_drawing() { local n; n=$(frames_in_2s); check "$1 ($n wake-ups in 2 s)" [ "$n" -gt 20 ]; }
+is_paused() { local n; n=$(frames_in_2s); check "$1 ($n wake-ups in 2 s)" [ "$n" -le 2 ]; }
+# A desktop with window effects, where X11 never reports the wallpaper as covered.
+effects_screen() {
+    screen "$1"
+    openbox >/dev/null 2>&1 &
+    sleep 1
+    picom --config /dev/null --backend xrender >/dev/null 2>&1 &
+    PICOM=$!
+    sleep 1
+}
+open_terminal() {
+    xterm -title cover -geometry 20x5+50+50 -e sleep 600 >/dev/null 2>&1 & TERMINAL=$!
+    COVER=$(timeout 10 xdotool search --sync --onlyvisible --name '^cover$' | head -1)
+    timeout 10 xdotool windowactivate --sync "$COVER"; sleep 0.5
+}
+fullscreen() { wmctrl -i -r "$COVER" -b "$1,fullscreen"; sleep 1; }
+
+test_fullscreen() {
+    effects_screen 640x360
+    start fullscreen
+    open_terminal
+    keeps_drawing "window effects: draws behind a normal window"
+    fullscreen add
+    check "test setup: the effects are running" kill -0 $PICOM
+    check "test setup: the window really is fullscreen" has <(xwininfo -id "$COVER") "Width: 640"
+    is_paused "window effects: pauses behind a fullscreen window"
+    fullscreen remove
+    keeps_drawing "window effects: resumes after leaving fullscreen"
+    fullscreen add
+    is_paused "window effects: pauses a second time"
+    xdotool set_desktop 1; sleep 1
+    keeps_drawing "window effects: resumes on another workspace"
+    xdotool set_desktop 0; sleep 1
+    is_paused "window effects: pauses back on the first workspace"
+    xdotool windowminimize "$COVER"; sleep 1
+    keeps_drawing "window effects: resumes when the window is minimized"
+    timeout 10 xdotool windowactivate --sync "$COVER"; sleep 1
+    is_paused "window effects: pauses when the window is restored"
+    kill $TERMINAL; sleep 1
+    keeps_drawing "window effects: resumes when the window closes"
+}
+
+test_fullscreen_first() {
+    effects_screen 640x360
+    open_terminal
+    fullscreen add
+    start first
+    is_paused "window effects: pauses if a window was already fullscreen"
+}
+
+# The virtual screen has one monitor, so this plays the window manager: it marks a window as
+# active and fullscreen while the window fills only the left half, as if on one monitor of two.
+test_two_monitors() {
+    screen 640x360
+    picom --config /dev/null --backend xrender >/dev/null 2>&1 &
+    sleep 1
+    start monitors
+    xterm -title cover -geometry 20x5+0+0 -e sleep 600 >/dev/null 2>&1 &
+    COVER=$(timeout 10 xdotool search --sync --onlyvisible --name '^cover$' | head -1)
+    xdotool windowsize "$COVER" 320 360
+    xprop -id "$COVER" -f _NET_WM_STATE 32a -set _NET_WM_STATE _NET_WM_STATE_FULLSCREEN
+    xprop -root -f _NET_ACTIVE_WINDOW 32x -set _NET_ACTIVE_WINDOW "$COVER"
+    sleep 1
+    keeps_drawing "two monitors: draws while one is still visible"
+    xdotool windowsize "$COVER" 640 360; sleep 1
+    is_paused "two monitors: pauses when the window fills both"
+}
+
 test_fps() {
     screen 320x200
     local fps t0 ms
@@ -144,7 +215,7 @@ test_no_opengl() {
     done
 }
 
-for t in desktop pause fps errors no_opengl; do
+for t in desktop pause fullscreen fullscreen_first two_monitors fps errors no_opengl; do
     ("test_$t") >"$TMP/result.$t" 2>&1 &
 done
 wait

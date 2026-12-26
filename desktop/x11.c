@@ -23,7 +23,8 @@
     X(XOpenDisplay) X(XCloseDisplay) X(XSetErrorHandler) X(XSync) X(XInternAtom)           \
     X(XCreateColormap) X(XFreeColormap) X(XCreateWindow) X(XDestroyWindow) X(XMapWindow)   \
     X(XLowerWindow) X(XMoveResizeWindow) X(XStoreName) X(XChangeProperty) X(XSelectInput)  \
-    X(XPending) X(XNextEvent) X(XFree)
+    X(XPending) X(XNextEvent) X(XFree) X(XGetWindowProperty) X(XGetWindowAttributes)       \
+    X(XTranslateCoordinates)
 #define GLX_FUNCTIONS(X)                                                                   \
     X(glXQueryExtension) X(glXChooseVisual) X(glXCreateContext) X(glXDestroyContext)       \
     X(glXMakeCurrent) X(glXSwapBuffers) X(glXQueryExtensionsString)                        \
@@ -64,6 +65,12 @@ static struct {
     GLuint program, buffer;
     GLint u_time, u_resolution;
     int checked_first_frame;
+    Atom active_window, wm_state, fullscreen;
+    Window active;            /* the window in use, or None */
+    int look_again;           /* the active window may have changed */
+    int obscured;             /* X11 says other windows hide us */
+    int fullscreen_above;     /* the active window is fullscreen and hides us */
+    int covered;              /* what fw_wait last reported */
 } fw;
 
 static char error_text[4096];
@@ -228,8 +235,12 @@ static int open_window(void) {
     if (check_x("to start OpenGL") || load_gl2()) return -1;
     wait_for_screen_refresh();
 
-    /* The root window tells us when the screen changes size. */
-    p_XSelectInput(fw.display, fw.root, StructureNotifyMask);
+    /* The root window tells us when the screen changes size or another window becomes active. */
+    p_XSelectInput(fw.display, fw.root, StructureNotifyMask | PropertyChangeMask);
+    fw.active_window = atom("_NET_ACTIVE_WINDOW");
+    fw.wm_state = atom("_NET_WM_STATE");
+    fw.fullscreen = atom("_NET_WM_STATE_FULLSCREEN");
+    fw.look_again = 1; /* a window may already be fullscreen */
     p_XMapWindow(fw.display, fw.window);
     p_XLowerWindow(fw.display, fw.window);
     return check_x("to show the wallpaper window");
@@ -367,24 +378,83 @@ int32_t fw_draw(float seconds) {
     return 0;
 }
 
+/* ---- Fullscreen windows ----
+ *
+ * With window effects (a compositor), X11 never says that we are hidden. So we also ask the
+ * window manager which window is active, and whether that one is fullscreen. Any window can
+ * close while we ask about it. Then the calls below fail, and on_x_error ignores the error. */
+
+/* Reads a list of 32-bit values. Free *values with XFree. Returns how many there are. */
+static unsigned long read_property(Window window, Atom name, unsigned long **values) {
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0, left = 0;
+    unsigned char *data = NULL;
+    *values = NULL;
+    if (p_XGetWindowProperty(fw.display, window, name, 0, 64, False, AnyPropertyType, &type,
+                             &format, &count, &left, &data) != Success)
+        return 0;
+    *values = (unsigned long *)data;
+    return format == 32 ? count : 0;
+}
+
+/* Follows the active window, so that we hear when it changes, moves or closes. */
+static void follow_active_window(void) {
+    unsigned long *values;
+    Window active = read_property(fw.root, fw.active_window, &values) ? values[0] : None;
+    if (values) p_XFree(values);
+    if (active == fw.window || active == fw.root) active = None; /* keep our own events */
+    if (active == fw.active) return;
+    if (fw.active) p_XSelectInput(fw.display, fw.active, NoEventMask);
+    fw.active = active;
+    if (active) p_XSelectInput(fw.display, active, StructureNotifyMask | PropertyChangeMask);
+}
+
+/* A fullscreen window on one of several monitors does not hide us, so its size counts too. */
+static int active_window_hides_us(void) {
+    if (!fw.active) return 0;
+    unsigned long *states;
+    unsigned long count = read_property(fw.active, fw.wm_state, &states);
+    int fullscreen = 0;
+    for (unsigned long i = 0; i < count; i++) fullscreen |= states[i] == fw.fullscreen;
+    if (states) p_XFree(states);
+    if (!fullscreen) return 0;
+
+    XWindowAttributes window;
+    int x = 0, y = 0;
+    Window child;
+    if (!p_XGetWindowAttributes(fw.display, fw.active, &window) ||
+        window.map_state != IsViewable ||
+        !p_XTranslateCoordinates(fw.display, fw.active, fw.root, 0, 0, &x, &y, &child))
+        return 0;
+    int border = window.border_width; /* outside the size, but it hides us too */
+    return x <= border && y <= border && x + window.width + border >= fw.width &&
+           y + window.height + border >= fw.height;
+}
+
 /* ---- Events ---- */
 
 int32_t fw_wait(int64_t timeout_ns) {
     if (!fw.display) return fail("the wallpaper is not open");
-    if (p_XPending(fw.display) == 0) {
+    if (p_XPending(fw.display) == 0 && !fw.look_again) {
         struct pollfd fd = {.fd = ConnectionNumber(fw.display), .events = POLLIN};
         struct timespec limit = {.tv_sec = (time_t)(timeout_ns / 1000000000),
                                  .tv_nsec = (long)(timeout_ns % 1000000000)};
         if (ppoll(&fd, 1, timeout_ns < 0 ? NULL : &limit, NULL) < 0 && errno != EINTR)
             return fail("waiting for the desktop failed (%s)", strerror(errno));
     }
-    int32_t noticed = FW_NOTHING;
     while (p_XPending(fw.display) > 0) {
         XEvent event;
         p_XNextEvent(fw.display, &event);
         if (event.type == VisibilityNotify) {
-            noticed = event.xvisibility.state == VisibilityFullyObscured ? FW_COVERED : FW_VISIBLE;
+            fw.obscured = event.xvisibility.state == VisibilityFullyObscured;
+        } else if (event.type == PropertyNotify) {
+            if (event.xproperty.atom == fw.active_window || event.xproperty.atom == fw.wm_state)
+                fw.look_again = 1;
+        } else if (event.type == MapNotify || event.type == UnmapNotify) {
+            fw.look_again = 1;
         } else if (event.type == ConfigureNotify) {
+            fw.look_again = 1;
             int width = event.xconfigure.width, height = event.xconfigure.height;
             if (width < 1 || height < 1) continue;
             if (event.xconfigure.window == fw.root) {
@@ -397,7 +467,18 @@ int32_t fw_wait(int64_t timeout_ns) {
         } else if (event.type == DestroyNotify && event.xdestroywindow.window == fw.window) {
             fw.window = None;
             return fail("the wallpaper window was closed by another program");
+        } else if (event.type == DestroyNotify && event.xdestroywindow.window == fw.active) {
+            fw.active = None;
+            fw.look_again = 1;
         }
     }
-    return noticed;
+    if (fw.look_again) {
+        fw.look_again = 0;
+        follow_active_window();
+        fw.fullscreen_above = active_window_hides_us();
+    }
+    int covered = fw.obscured || fw.fullscreen_above;
+    if (covered == fw.covered) return FW_NOTHING;
+    fw.covered = covered;
+    return covered ? FW_COVERED : FW_VISIBLE;
 }
