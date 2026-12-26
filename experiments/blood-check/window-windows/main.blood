@@ -1,0 +1,203 @@
+/// One plain coloured window behind the desktop icons on Windows 10 and 11, with no C file.
+/// `winwall` lets Windows paint it. `winwall gl` paints it with an OpenGL 2.1 shader instead.
+namespace winwall
+
+/// A window, module, brush, device context or OpenGL context: Windows owns what it stands for.
+@derive(Copy) @repr(transparent)
+struct Handle { priv raw: u64 }
+
+@derive(Copy) @repr(C)
+struct WindowClass {
+    size: u32
+    style: u32
+    window_proc: std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+    class_extra: i32
+    window_extra: i32
+    module: u64
+    icon: u64
+    cursor: u64
+    background: u64
+    menu: u64
+    name: u64
+    small_icon: u64
+}
+
+@derive(Copy) @repr(C)
+struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+
+@derive(Copy) @repr(C)
+struct Message { window: u64, kind: u32, a: u64, b: i64, time: u32, x: i32, y: i32, extra: u32 }
+
+/// `PIXELFORMATDESCRIPTOR`: 40 bytes, only the first ones matter here.
+@derive(Copy) @repr(C)
+struct PixelFormat {
+    size: u16
+    version: u16
+    flags: u32
+    kind: u8
+    colour_bits: u8
+    rest: [u8; 30]
+}
+
+extern service Win {
+    fn find(class: std.ffi.CStr, title: Option<Handle>) -> Option<Handle> = "FindWindowA"
+    fn find_in(parent: Option<Handle>, after: Option<Handle>, class: Option<std.ffi.CStr>, title: Option<Handle>) -> Option<Handle> = "FindWindowExA"
+    fn get_long(w: Handle, what: i32) -> i64 = "GetWindowLongPtrA"
+    fn set_long(w: Handle, what: i32, value: i64) -> i64 = "SetWindowLongPtrA"
+    fn send(w: Handle, message: u32, a: u64, b: i64, flags: u32, timeout_ms: u32, mut answer: u64) -> i64 = "SendMessageTimeoutA"
+    fn next(w: Handle, which: u32) -> Option<Handle> = "GetWindow"
+    fn module(name: Option<Handle>) -> Option<Handle> = "GetModuleHandleA"
+    fn brush(colour: u32) -> Option<Handle> = "CreateSolidBrush"
+    fn register(c: WindowClass) -> u16 = "RegisterClassExA"
+    fn create(ex_style: u32, class: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Option<Handle>, menu: Option<Handle>, module: Option<Handle>, extra: Option<Handle>) -> Option<Handle> = "CreateWindowExA"
+    fn opacity(w: Handle, key: u32, alpha: u8, flags: u32) -> i32 = "SetLayeredWindowAttributes"
+    fn set_parent(w: Handle, parent: Handle) -> Option<Handle> = "SetParent"
+    fn client(w: Handle, mut r: Rect) -> i32 = "GetClientRect"
+    fn place(w: Handle, after: Option<Handle>, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn destroy(w: Handle) -> i32 = "DestroyWindow"
+    fn default_proc(w: u64, message: u32, a: u64, b: i64) -> i64 = "DefWindowProcA"
+    fn peek(mut m: Message, w: Option<Handle>, low: u32, high: u32, remove: u32) -> i32 = "PeekMessageA"
+    fn dispatch(m: Message) -> i64 = "DispatchMessageA"
+    fn wait(count: u32, handles: Option<Handle>, all: i32, timeout_ms: u32, wake_for: u32) -> u32 = "MsgWaitForMultipleObjects"
+    @c_symbol("wall_window_proc")
+    fn our_proc() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>
+}
+
+extern service Gl {
+    fn dc(w: Handle) -> Option<Handle> = "GetDC"
+    fn choose(dc: Handle, f: PixelFormat) -> i32 = "ChoosePixelFormat"
+    fn set_format(dc: Handle, index: i32, f: PixelFormat) -> i32 = "SetPixelFormat"
+    fn swap(dc: Handle) -> i32 = "SwapBuffers"
+    fn context(dc: Handle) -> Option<Handle> = "wglCreateContext"
+    fn current(dc: Option<Handle>, c: Option<Handle>) -> i32 = "wglMakeCurrent"
+    fn delete(c: Handle) -> i32 = "wglDeleteContext"
+    fn address(name: std.ffi.CStr) -> u64 = "wglGetProcAddress"
+    fn text(what: u32) -> Option<std.ffi.CStr> = "glGetString"
+    fn clear_colour(r: f32, g: f32, b: f32, a: f32) = "glClearColor"
+    fn clear(what: u32) = "glClear"
+    fn rectangle(x1: f32, y1: f32, x2: f32, y2: f32) = "glRectf"
+    // Everything newer than OpenGL 1.1 is called through an address from the driver.
+    @indirect fn call_create_shader(f: u64, kind: u32) -> u32
+    @indirect fn call_source(f: u64, shader: u32, parts: i32, @ptr text: [u64], lengths: Option<Handle>)
+    @indirect fn call_with(f: u64, id: u32)
+    @indirect fn call_create_program(f: u64) -> u32
+    @indirect fn call_attach(f: u64, program: u32, shader: u32)
+    @indirect fn call_status(f: u64, program: u32, what: u32, mut out: i32)
+}
+
+/// Windows sends every event of our window here.
+@c_fn("wall_window_proc")
+fn window_proc(w: u64, message: u32, a: u64, b: i64) -> i64 needs { Win } {
+    Win.default_proc(w, message, a, b)
+}
+
+/// Where the wallpaper window goes: inside `parent`, directly under `above` if there is one.
+struct Place { parent: Handle, above: Option<Handle>, layout: str }
+
+fn find_place() -> Option<Place> needs { Win } {
+    let .Some(progman) = Win.find(c"Progman", .None) else { return .None }
+    // Asks Explorer to split the icons from the wallpaper. Harmless if it already did.
+    let answer: u64 = 0
+    Win.send(progman, 0x052C, 0xD, 1, 0, 1000, mut answer)
+    // Windows 11 24H2 and later: icons and wallpaper are both children of Progman, which has
+    // WS_EX_NOREDIRECTIONBITMAP. Our window goes between them.
+    if Win.get_long(progman, -20) & 0x0020_0000 != 0 {
+        let icons = Win.find_in(.Some(progman), .None, .Some(c"SHELLDLL_DefView"), .None)
+        if icons is .Some(_) {
+            return .Some(Place { parent: progman, above: icons, layout: "24H2 or later" })
+        }
+    }
+    // Before that: the wallpaper is the top-level WorkerW just below the window with the icons.
+    let top = Win.find_in(.None, .None, .None, .None)
+    while top is .Some(w) {
+        if Win.find_in(.Some(w), .None, .Some(c"SHELLDLL_DefView"), .None) is .Some(_) {
+            let .Some(worker) = Win.find_in(.None, top, .Some(c"WorkerW"), .None) else { return .None }
+            return .Some(Place { parent: worker, above: .None, layout: "before 24H2" })
+        }
+        top = Win.find_in(.None, top, .None, .None)
+    }
+    .None
+}
+
+/// Makes the hidden window. It is layered before it gets its parent, as Microsoft advises.
+fn make_window() -> Option<Handle> needs { Win } {
+    let name = c"FeatherWallTest"
+    let module = Win.module(.None)
+    let .Some(brush) = Win.brush(0x0099_6633) else { return .None } // blue, green, red
+    let class = WindowClass {
+        size: 80, style: 0x20, window_proc: Win.our_proc(), class_extra: 0, window_extra: 0
+        module: if module is .Some(m) { m.raw } else { 0 }
+        icon: 0, cursor: 0, background: brush.raw, menu: 0, name: name.as_ptr(), small_icon: 0
+    }
+    if Win.register(class) == 0 { return .None }
+    // Layered, click-through, no taskbar button, never focused; a pop-up until it gets a parent.
+    let w = Win.create(0x0808_00A0, name, name, 0x8000_0000, 0, 0, 10, 10, .None, .None, module, .None)
+    if w is .Some(h) { Win.opacity(h, 0, 255, 2) }
+    w
+}
+
+fn paint_gl(w: Handle) -> str needs { Gl } {
+    let .Some(dc) = Gl.dc(w) else { return "no device context" }
+    // Draw to window, OpenGL, double buffered
+    let format = PixelFormat { size: 40, version: 1, flags: 0x25, kind: 0, colour_bits: 32, rest: [0; 30] }
+    let index = Gl.choose(dc, format)
+    if index == 0 || Gl.set_format(dc, index, format) == 0 { return "no OpenGL picture format" }
+    let .Some(context) = Gl.context(dc) else { return "no OpenGL context" }
+    if Gl.current(.Some(dc), .Some(context)) == 0 { return "OpenGL cannot draw to the window" }
+    defer Gl.delete(context)
+    defer Gl.current(.None, .None)
+    let version = if Gl.text(0x1F02) is .Some(v) { v.to_str() ?? "?" } else { "?" }
+    let device = if Gl.text(0x1F01) is .Some(v) { v.to_str() ?? "?" } else { "?" }
+    let create_shader = Gl.address(c"glCreateShader")
+    if create_shader == 0 { return "OpenGL $version on $device has no shaders" }
+    let shader = Gl.call_create_shader(create_shader, 0x8B30)
+    let text: [u64; 1] = [c"#version 120\nvoid main() { gl_FragColor = vec4(0.2, 0.4, 0.6, 1.0); }".as_ptr()]
+    Gl.call_source(Gl.address(c"glShaderSource"), shader, 1, text, .None)
+    Gl.call_with(Gl.address(c"glCompileShader"), shader)
+    let program = Gl.call_create_program(Gl.address(c"glCreateProgram"))
+    Gl.call_attach(Gl.address(c"glAttachShader"), program, shader)
+    Gl.call_with(Gl.address(c"glLinkProgram"), program)
+    let linked: i32 = 0
+    Gl.call_status(Gl.address(c"glGetProgramiv"), program, 0x8B82, mut linked)
+    if linked == 0 { return "OpenGL $version on $device refused the GLSL 1.20 shader" }
+    Gl.clear_colour(1.0, 0.0, 0.0, 1.0) // red would mean the shader did not draw
+    Gl.clear(0x4000)
+    Gl.call_with(Gl.address(c"glUseProgram"), program)
+    Gl.rectangle(-1.0, -1.0, 1.0, 1.0)
+    Gl.swap(dc)
+    "painted with OpenGL $version on $device"
+}
+
+fn wallpaper(gl: bool, seconds: u64) -> str needs { Win, Gl, std.sys.Stdio } {
+    let .Some(w) = make_window() else { return "cannot make a window" }
+    defer Win.destroy(w)
+    let .Some(place) = find_place() else { return "cannot find the wallpaper layer" }
+    Win.set_long(w, -16, 0x4000_0000) // WS_CHILD
+    if Win.set_parent(w, place.parent) is .None { return "Explorer refused our window" }
+    let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    Win.client(place.parent, mut r)
+    Win.place(w, place.above, 0, 0, r.right, r.bottom, 0x50) // show, do not activate
+    let under_icons = match (place.above, Win.next(w, 3)) {
+        (.Some(icons), .Some(previous)) => icons.raw == previous.raw
+        _ => place.above is .None
+    }
+    let painter = if gl { paint_gl(w) } else { "painted by Windows" }
+    std.sys.Stdio.eprintln("layout: ${place.layout}; window ${w.raw}, ${r.right}x${r.bottom}; directly under the icons: $under_icons; $painter")
+    let turns: u64 = 0
+    while turns < seconds * 10 {
+        Win.wait(0, .None, 0, 100, 0x04FF)
+        let m = Message { window: 0, kind: 0, a: 0, b: 0, time: 0, x: 0, y: 0, extra: 0 }
+        while Win.peek(mut m, .None, 0, 0, 1) != 0 { Win.dispatch(m) }
+        turns += 1
+    }
+    "done"
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let gl = args.len() > 1 && args[1] == "gl"
+    provide { std.Unsafe } {
+        // Unsafe, because Blood cannot check a call through an address from the driver.
+        provide { Win, Gl } { std.sys.Stdio.eprintln(wallpaper(gl, 20)) }
+    }
+}

@@ -1,0 +1,18 @@
+/// One plain coloured window behind everything on Wayland desktops that have wlr-layer-shell.
+namespace wlwall
+
+extern service Wall {
+    /// Shows `colour` (0xAARRGGBB) for `seconds`. Returns 0, or a negative step number.
+    fn show(colour: u32, seconds: i32) -> i32 = "wall_show"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let code = provide { Wall } { Wall.show(0xFF336699, 6) }
+    std.sys.Stdio.eprintln(match code {
+        0 => "shown"
+        -1 => "no Wayland desktop"
+        -2 => "this desktop has no wlr-layer-shell"
+        _ => "failed at step $code"
+    })
+    if code == 0 { 0 } else { 1 }
+}

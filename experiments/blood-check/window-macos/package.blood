@@ -1,0 +1,17 @@
+Package {
+    name: "macwall"
+    entry: "macwall.main"
+    toolchain: "0.0.23"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "NSApplication", "NSScreen", "NSWindow", "NSColor", "NSDate", "NSRunLoop",
+            "sharedApplication", "setActivationPolicy:", "finishLaunching", "mainScreen", "frame", "alloc",
+            "initWithContentRect:styleMask:backing:defer:", "colorWithSRGBRed:green:blue:alpha:",
+            "setBackgroundColor:", "setLevel:", "setIgnoresMouseEvents:", "setCollectionBehavior:",
+            "orderFront:", "mainRunLoop", "dateWithTimeIntervalSinceNow:", "runUntilDate:",
+            "CGWindowLevelForKey",
+        ]
+        macos: Link { frameworks: ["AppKit", "CoreGraphics"] }
+    }
+}

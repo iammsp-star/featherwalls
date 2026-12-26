@@ -1,0 +1,5 @@
+Package {
+    name: "oscall"
+    entry: "oscall.main"
+    ffi: Ffi { symbols: ["getpid"] }
+}

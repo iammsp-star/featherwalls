@@ -1,0 +1,59 @@
+/// One plain coloured window behind the desktop icons on macOS, with no C or Objective-C file.
+/// NOT RUN: it was only compiled to LLVM IR on Linux, because no Mac was available.
+namespace macwall
+
+@derive(Copy) @repr(transparent)
+struct Object { priv raw: u64 }
+
+@target(os: "macos")
+extern service Mac {
+    @objc_class("NSApplication") fn application_class() -> objc.ObjcClass
+    @objc_class("NSScreen") fn screen_class() -> objc.ObjcClass
+    @objc_class("NSWindow") fn window_class() -> objc.ObjcClass
+    @objc_class("NSColor") fn colour_class() -> objc.ObjcClass
+    @objc_class("NSDate") fn date_class() -> objc.ObjcClass
+    @objc_class("NSRunLoop") fn loop_class() -> objc.ObjcClass
+    @objc("sharedApplication") fn shared(c: objc.ObjcClass) -> Option<Object>
+    @objc("setActivationPolicy:") fn set_policy(app: Object, policy: i64) -> bool
+    @objc("finishLaunching") fn finish_launching(app: Object)
+    @objc("mainScreen") fn main_screen(c: objc.ObjcClass) -> Option<Object>
+    @objc("frame") fn frame(screen: Object) -> objc.CgRect
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> Option<Object>
+    @objc("initWithContentRect:styleMask:backing:defer:")
+    fn init(w: Object, move area: objc.CgRect, style: u64, backing: u64, later: bool) -> Option<Object>
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn colour(c: objc.ObjcClass, r: f64, g: f64, b: f64, a: f64) -> Option<Object>
+    @objc("setBackgroundColor:") fn set_background(w: Object, colour: Object)
+    @objc("setLevel:") fn set_level(w: Object, level: i64)
+    @objc("setIgnoresMouseEvents:") fn click_through(w: Object, yes: bool)
+    @objc("setCollectionBehavior:") fn set_behaviour(w: Object, flags: u64)
+    @objc("orderFront:") fn show(w: Object, sender: Option<Object>)
+    @objc("mainRunLoop") fn main_loop(c: objc.ObjcClass) -> Option<Object>
+    @objc("dateWithTimeIntervalSinceNow:") fn from_now(c: objc.ObjcClass, seconds: f64) -> Option<Object>
+    @objc("runUntilDate:") fn run_until(l: Object, date: Object)
+    fn level_for_key(key: i32) -> i32 = "CGWindowLevelForKey"
+}
+
+fn wallpaper() -> str needs { Mac } {
+    let .Some(app) = Mac.shared(Mac.application_class()) else { return "no application object" }
+    Mac.set_policy(app, 1) // no Dock icon
+    let .Some(screen) = Mac.main_screen(Mac.screen_class()) else { return "no screen" }
+    let area = Mac.frame(screen)
+    let .Some(memory) = Mac.alloc(Mac.window_class()) else { return "no memory for a window" }
+    let .Some(w) = Mac.init(memory, move area, 0, 2, false) else { return "no window" }
+    let .Some(colour) = Mac.colour(Mac.colour_class(), 0.2, 0.4, 0.6, 1.0) else { return "no colour" }
+    Mac.set_background(w, colour)
+    // kCGDesktopWindowLevelKey is 2: above the system wallpaper, below the icons (key 18).
+    Mac.set_level(w, Mac.level_for_key(2).to_i64())
+    Mac.click_through(w, true)
+    Mac.set_behaviour(w, 0x51) // every Space, stays put in Mission Control, not in Cmd+`
+    Mac.finish_launching(app)
+    Mac.show(w, .None)
+    let .Some(events) = Mac.main_loop(Mac.loop_class()) else { return "no run loop" }
+    let .Some(end) = Mac.from_now(Mac.date_class(), 20.0) else { return "no date" }
+    Mac.run_until(events, end)
+    "done"
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { Mac, objc.TryRuntime } { std.sys.Stdio.eprintln(wallpaper()) }
+}

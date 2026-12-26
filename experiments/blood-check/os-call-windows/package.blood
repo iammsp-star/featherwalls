@@ -1,0 +1,9 @@
+Package {
+    name: "oscall"
+    entry: "oscall.main"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["GetSystemMetrics"]
+        windows: Link { libs: ["user32"] }
+    }
+}

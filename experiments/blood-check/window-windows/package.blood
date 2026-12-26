@@ -1,0 +1,16 @@
+Package {
+    name: "winwall"
+    entry: "winwall.main"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: [
+            "FindWindowA", "FindWindowExA", "GetWindowLongPtrA", "SendMessageTimeoutA", "GetWindow",
+            "GetModuleHandleA", "CreateSolidBrush", "RegisterClassExA", "CreateWindowExA",
+            "SetWindowLongPtrA", "SetLayeredWindowAttributes", "SetParent", "GetClientRect", "SetWindowPos",
+            "DestroyWindow", "DefWindowProcA", "PeekMessageA", "DispatchMessageA", "MsgWaitForMultipleObjects",
+            "GetDC", "ChoosePixelFormat", "SetPixelFormat", "SwapBuffers", "wgl*", "gl*", "wall_window_proc",
+            "@indirect",
+        ]
+        windows: Link { libs: ["user32", "gdi32", "opengl32"] }
+    }
+}

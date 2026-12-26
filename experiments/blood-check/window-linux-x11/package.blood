@@ -1,0 +1,9 @@
+Package {
+    name: "x11wall"
+    entry: "x11wall.main"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["X*", "gl*"]
+        linux: Link { libs: ["X11", "GL"] }
+    }
+}

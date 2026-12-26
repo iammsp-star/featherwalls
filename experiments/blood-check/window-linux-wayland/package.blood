@@ -1,0 +1,13 @@
+Package {
+    name: "wlwall"
+    entry: "wlwall.main"
+    toolchain: "0.0.23"
+    ffi: Ffi {
+        symbols: ["wall_*"]
+        linux: Link {
+            c_sources: ["wall.c", "layer-shell.c", "xdg-shell.c"]
+            include_dirs: ["."]
+            libs: ["wayland-client"]
+        }
+    }
+}

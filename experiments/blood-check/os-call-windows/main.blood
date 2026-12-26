@@ -1,0 +1,12 @@
+/// Asks Windows how wide the main screen is.
+namespace oscall
+
+extern service Windows {
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { Windows } {
+        std.sys.Stdio.eprintln("GetSystemMetrics says the main screen is ${Windows.metric(0)} pixels wide")
+    }
+}

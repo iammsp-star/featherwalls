@@ -1,0 +1,12 @@
+/// Asks the operating system for this program's process number.
+namespace oscall
+
+extern service Os {
+    fn getpid() -> i32 = "getpid"
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { Os } {
+        std.sys.Stdio.write_out("getpid() says ${Os.getpid()}\n") catch { _ => () }
+    }
+}

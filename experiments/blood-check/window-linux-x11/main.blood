@@ -1,0 +1,82 @@
+/// One plain coloured window behind the desktop icons on Linux X11, with no C file.
+/// The colour is painted by OpenGL 2.1, to prove that Blood can call it.
+namespace x11wall
+
+/// A `Display *`, `XVisualInfo *` or `GLXContext`: C owns what it points to.
+@derive(Copy) @repr(transparent)
+struct Handle { priv raw: u64 }
+
+extern service X {
+    fn open(name: Option<Handle>) -> Option<Handle> = "XOpenDisplay"
+    fn root(d: Handle) -> u64 = "XDefaultRootWindow"
+    fn screen(d: Handle) -> i32 = "XDefaultScreen"
+    fn width(d: Handle, screen: i32) -> i32 = "XDisplayWidth"
+    fn height(d: Handle, screen: i32) -> i32 = "XDisplayHeight"
+    fn window(d: Handle, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, border_colour: u64, colour: u64) -> u64 = "XCreateSimpleWindow"
+    fn atom(d: Handle, name: std.ffi.CStr, only_if_exists: i32) -> u64 = "XInternAtom"
+    fn property(d: Handle, w: u64, name: u64, kind: u64, bits: i32, mode: i32, @ptr values: [u64], count: i32) -> i32 = "XChangeProperty"
+    fn show(d: Handle, w: u64) -> i32 = "XMapWindow"
+    fn lower(d: Handle, w: u64) -> i32 = "XLowerWindow"
+    fn sync(d: Handle, discard: i32) -> i32 = "XSync"
+    fn choose(d: Handle, screen: i32, @ptr wanted: [i32]) -> Option<Handle> = "glXChooseVisual"
+    fn context(d: Handle, visual: Handle, share: Option<Handle>, direct: i32) -> Option<Handle> = "glXCreateContext"
+    fn current(d: Handle, w: u64, c: Handle) -> i32 = "glXMakeCurrent"
+    fn swap(d: Handle, w: u64) = "glXSwapBuffers"
+    fn gl_text(what: u32) -> Option<std.ffi.CStr> = "glGetString"
+    fn shader(kind: u32) -> u32 = "glCreateShader"
+    fn source(shader: u32, parts: i32, @ptr text: [u64], lengths: Option<Handle>) = "glShaderSource"
+    fn compile(shader: u32) = "glCompileShader"
+    fn program() -> u32 = "glCreateProgram"
+    fn attach(program: u32, shader: u32) = "glAttachShader"
+    fn link(program: u32) = "glLinkProgram"
+    fn program_status(program: u32, what: u32, mut out: i32) = "glGetProgramiv"
+    fn use_program(program: u32) = "glUseProgram"
+    fn rectangle(x1: f32, y1: f32, x2: f32, y2: f32) = "glRectf"
+    fn clear_colour(r: f32, g: f32, b: f32, a: f32) = "glClearColor"
+    fn clear(what: u32) = "glClear"
+}
+
+const XA_ATOM: u64 = 4
+const GL_COLOR_BUFFER_BIT: u32 = 0x4000
+const GL_FRAGMENT_SHADER: u32 = 0x8B30
+const GL_LINK_STATUS: u32 = 0x8B82
+const SHADER: std.ffi.CStr = c"#version 120\nvoid main() { gl_FragColor = vec4(0.2, 0.4, 0.6, 1.0); }"
+const GL_VERSION: u32 = 0x1F02
+
+fn wallpaper() -> str needs { X, std.sys.Clock } {
+    let .Some(d) = X.open(.None) else { return "cannot open the X11 display" }
+    let screen = X.screen(d)
+    let w = X.window(d, X.root(d), 0, 0, X.width(d, screen).to_u32(), X.height(d, screen).to_u32(), 0, 0, 0x336699)
+    let kind: [u64; 1] = [X.atom(d, c"_NET_WM_WINDOW_TYPE_DESKTOP", 0)]
+    X.property(d, w, X.atom(d, c"_NET_WM_WINDOW_TYPE", 0), XA_ATOM, 32, 0, kind, 1)
+    // RGBA, double buffered
+    let wanted: [i32; 3] = [4, 5, 0]
+    let .Some(visual) = X.choose(d, screen, wanted) else { return "no OpenGL picture format" }
+    let .Some(context) = X.context(d, visual, .None, 1) else { return "no OpenGL context" }
+    X.show(d, w)
+    X.lower(d, w)
+    if X.current(d, w, context) == 0 { return "OpenGL cannot draw to the window" }
+    X.clear_colour(1.0, 0.0, 0.0, 1.0) // red would mean the shader did not draw
+    X.clear(GL_COLOR_BUFFER_BIT)
+    let shader = X.shader(GL_FRAGMENT_SHADER)
+    let text: [u64; 1] = [SHADER.as_ptr()]
+    X.source(shader, 1, text, .None)
+    X.compile(shader)
+    let program = X.program()
+    X.attach(program, shader)
+    X.link(program)
+    let linked: i32 = 0
+    X.program_status(program, GL_LINK_STATUS, mut linked)
+    if linked == 0 { return "the GLSL 1.20 shader was refused" }
+    X.use_program(program)
+    X.rectangle(-1.0, -1.0, 1.0, 1.0)
+    X.swap(d, w)
+    X.sync(d, 0)
+    let version = if X.gl_text(GL_VERSION) is .Some(v) { v.to_str() ?? "?" } else { "?" }
+    std.time.sleep(std.time.seconds(6))
+    "OpenGL $version"
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } {
+    provide { X } { std.sys.Stdio.eprintln(wallpaper()) }
+}
