@@ -11,7 +11,11 @@ pub struct Options {
     pub fps: u64
     @cli.Command(help: "Stop after this many frames, 0 means never", default: "0")
     pub frames: u64
-    @cli.Command(positional: true, help: "Shader file to show. Without it, the built-in wallpaper is used")
+    @cli.Command(help: "Show the wallpaper in a normal window, at half resolution. Esc closes it")
+    pub preview: bool
+    @cli.Command(help: "Print frames per second, frame time and resolution every second")
+    pub stats: bool
+    @cli.Command(positional: true, help: "dusk, aurora, waves, stars, a shader file or a video (.mp4, .webm)")
     pub wallpaper: Option<str>
 }
 

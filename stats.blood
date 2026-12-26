@@ -1,0 +1,38 @@
+/// Counts frames for `--stats`. It is handed the current time, so tests need no real clock.
+/// All times are in nanoseconds.
+namespace featherwall
+
+@derive(Copy)
+pub struct Stats {
+    /// When the frame before the counted ones was done, or `.None` if there was none yet.
+    priv since: Option<u64> = .None
+    priv frames: u64 = 0
+    /// Drawing time of the counted frames together.
+    priv busy: u64 = 0
+}
+
+pub fn Stats.new() -> Stats {
+    Stats {}
+}
+
+/// Call after each frame. `took` is how long drawing took and `percent` is its resolution. About
+/// once a second this returns a line for the user and starts counting again.
+pub fn Stats.add(mut s: Stats, now: u64, took: u64, percent: u64) -> Option<str> {
+    let .Some(since) = s.since else {
+        s.since = .Some(now)
+        return .None
+    }
+    s.frames += 1
+    s.busy += took
+    if now < since + featherwall.core.SECOND { return .None }
+    let fps = one_decimal(s.frames * featherwall.core.SECOND, now - since)
+    let ms = one_decimal(s.busy, s.frames * 1_000_000)
+    s = Stats { since: .Some(now) }
+    .Some("$fps FPS, $ms ms per frame, $percent% resolution")
+}
+
+/// `a / b`, rounded to one digit after the point. `b` must not be zero.
+priv fn one_decimal(a: u64, b: u64) -> str {
+    let tenths = (a * 10 + b / 2) / b
+    "${tenths / 10}.${tenths % 10}"
+}

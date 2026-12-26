@@ -1,0 +1,109 @@
+namespace featherwall.core
+
+priv const INTERVAL: u64 = 1_000_000
+priv const SLOW: u64 = 1_500_000
+/// In time, but with no room for more pixels.
+priv const TIGHT: u64 = 900_000
+priv const FAST: u64 = 100_000
+
+priv fn after(q: Quality, frames: [u64]) -> Quality {
+    let now = q
+    for took in frames { now = after_frame(now, took, INTERVAL) }
+    now
+}
+
+test "slow frames lower the resolution to 25% and no further" {
+    let q = after(Quality.new(100), [SLOW, SLOW, SLOW])
+    assert q.scale == 50
+    q = after(q, [SLOW, SLOW, SLOW])
+    assert q.scale == 25
+    assert after(q, Vec.filled<u64>(100, SLOW)).scale == 25
+}
+
+test "a single hiccup changes nothing, but every second frame being slow does" {
+    assert after(Quality.new(100), [SLOW, TIGHT, TIGHT, SLOW, TIGHT, TIGHT, SLOW]).scale == 100
+    assert after(Quality.new(100), [SLOW, TIGHT, SLOW, TIGHT, SLOW, TIGHT, SLOW, TIGHT, SLOW]).scale == 50
+}
+
+test "the resolution rises slowly, one small step at a time" {
+    let q = after(Quality.new(25), Vec.filled<u64>(47, FAST))
+    assert q.scale == 25
+    q = after(q, [FAST])
+    assert q.scale == 30
+    // 15 steps of 48 frames lead from 25% to 100%: 30 seconds at 24 frames per second.
+    assert after(Quality.new(25), Vec.filled<u64>(15 * 48 - 1, FAST)).scale == 95
+    assert after(Quality.new(25), Vec.filled<u64>(15 * 48, FAST)).scale == 100
+}
+
+test "a slow frame restarts the wait for a raise" {
+    let q = after(Quality.new(25), Vec.filled<u64>(47, FAST))
+    q = after(q, [SLOW])
+    assert after(q, Vec.filled<u64>(47, FAST)).scale == 25
+}
+
+test "it settles instead of bouncing when full resolution is too much" {
+    // This graphics card needs twice the allowed time at 100%.
+    let q = Quality.new(100)
+    let changes: u64 = 0
+    for i in 0..5000 {
+        let took = 2 * INTERVAL * q.scale * q.scale / 10_000
+        let next = after_frame(q, took, INTERVAL)
+        if i >= 1000 && next.scale != q.scale { changes += 1 }
+        q = next
+    }
+    assert changes == 0
+    assert q.scale == 60
+}
+
+test "a frame that took days does not crash" {
+    assert after_frame(Quality.new(100), std.u64.MAX, INTERVAL).scale == 100
+}
+
+/// For the exhaustive check below: any starting scale, then any mix of frames forever.
+@derive(Copy)
+priv struct QualityModel {}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct Seen {
+    before: Scale
+    now: Quality
+}
+
+@derive(Copy, Eq, Show)
+priv enum Frame { Slow, Tight, Fast }
+
+impl verify.Model<Seen, Frame> for QualityModel {
+    fn init(_m: Self, mut out: Vec<Seen>) {
+        for n in MIN_SCALE..=MAX_SCALE {
+            let scale = Scale(n)
+            out.push(Seen { before: scale, now: Quality.new(scale) })
+        }
+    }
+    fn actions(_m: Self, _s: Seen, mut out: Vec<Frame>) {
+        out.push(.Slow)
+        out.push(.Tight)
+        out.push(.Fast)
+    }
+    fn step(_m: Self, s: Seen, f: Frame) -> Option<Seen> {
+        let took = match f {
+            .Slow => SLOW
+            .Tight => TIGHT
+            .Fast => FAST
+        }
+        .Some(Seen { before: s.now.scale, now: after_frame(s.now, took, INTERVAL) })
+    }
+    fn check(_m: Self, s: Seen, mut broken: Vec<verify.FailureId>) {
+        let small_raise = s.now.scale <= s.before + RAISE_STEP
+        let at_most_halved = s.now.scale >= s.before / 2
+        if !small_raise || !at_most_halved {
+            broken.push(verify.FailureId.invariant("scale", verify.FailureKind.Custom("jumped")))
+        }
+    }
+}
+
+test "no order of frames makes the scale jump or leave 25 to 100" {
+    let model = verify.spec<QualityModel, Seen, Frame>(QualityModel {})
+    // Fails unless every reachable state was checked.
+    let space = model.explore(.{ name: "quality", deadlock: true })
+    assert space.states_len() > 1000
+}

@@ -14,52 +14,105 @@ pub enum Change {
     /// Other windows hide the wallpaper completely.
     Covered
     Visible
+    /// The user closed the preview window or quit.
+    Closed
+    /// The user wants the next wallpaper.
+    Next
+    Paused
+    Resumed
+    /// The last frame got lost, so draw one even while paused.
+    Redraw
+    /// The video has a new picture. Draw it or skip it.
+    Frame
+}
+
+/// Where the wallpaper appears.
+@derive(Copy, Eq, Show)
+pub enum Place {
+    /// Behind everything else.
+    Desktop
+    /// In a normal window that starts maximized.
+    Preview
 }
 
 pub service Desktop {
-    /// Puts an empty wallpaper window behind everything else.
-    fn open() fails { DesktopError };
+    /// Opens an empty window for the wallpaper. `login` has the options for starting at login.
+    fn open(place: Place, login: str) fails { DesktopError };
     fn set_shader(source: str) fails { DesktopError };
-    /// The system, screen size and graphics device, for messages.
+    /// Loops the video file at `path`, which must be a whole path. It stands still while covered or
+    /// paused.
+    fn set_video(path: str) fails { DesktopError };
+    /// Drops the video's new picture.
+    fn skip() fails { DesktopError };
+    /// The system, the graphics device and how a video is decoded, for messages.
     fn describe() -> str;
-    fn wait(sleep: Sleep) -> Change fails { DesktopError };
-    fn draw(seconds: f32) fails { DesktopError };
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError };
+    /// Draws a hidden frame at `scale` percent resolution, stretched to fill the window.
+    fn draw(seconds: f32, scale: featherwall.core.Scale) fails { DesktopError };
+    /// Waits until the graphics card has finished drawing. Only needed to measure it.
+    fn finish();
+    /// Shows the frame that `draw` made.
+    fn show() fails { DesktopError };
+    /// Shows an error in a window if there is no terminal to read it in.
+    fn alert(message: str);
     fn close();
 }
 
 /// The C functions in `desktop.h`.
 extern service DesktopC {
-    priv fn open() -> i32 = "fw_open"
+    priv fn open(preview: i32, login: [u8]) -> i32 = "fw_open"
     priv fn set_shader(source: [u8]) -> i32 = "fw_set_shader"
+    priv fn set_video(path: [u8]) -> i32 = "fw_set_video"
+    priv fn skip() -> i32 = "fw_skip"
     priv fn wait(timeout_ns: i64) -> i32 = "fw_wait"
-    priv fn draw(seconds: f32) -> i32 = "fw_draw"
+    priv fn draw(seconds: f32, percent: i32) -> i32 = "fw_draw"
+    priv fn finish() = "fw_finish"
+    priv fn show() -> i32 = "fw_show"
     priv fn describe(mut out: [u8]) -> u64 = "fw_describe"
     priv fn error(mut out: [u8]) -> u64 = "fw_error"
+    priv fn alert(text: [u8]) = "fw_alert"
     priv fn close() = "fw_close"
 }
 
 priv const TEXT_BYTES: u64 = 4096
 
 pub layer Desktop.Native: Desktop needs { DesktopC } {
-    fn open() fails { DesktopError } { checked(DesktopC.open())? }
+    fn open(place: Place, login: str) fails { DesktopError } {
+        checked(DesktopC.open(if place == .Preview { 1 } else { 0 }, std.bytes.of_str(login)))?
+    }
     fn set_shader(source: str) fails { DesktopError } {
         checked(DesktopC.set_shader(std.bytes.of_str(source)))?
     }
+    fn set_video(path: str) fails { DesktopError } {
+        checked(DesktopC.set_video(std.bytes.of_str(path)))?
+    }
+    fn skip() fails { DesktopError } { checked(DesktopC.skip())? }
     fn describe() -> str {
         let out = Vec.filled<u8>(TEXT_BYTES, 0)
         let len = DesktopC.describe(mut out)
         text_from_c(out, len)
     }
-    fn wait(sleep: Sleep) -> Change fails { DesktopError } {
+    fn wait(sleep: featherwall.core.Sleep) -> Change fails { DesktopError } {
         let code = DesktopC.wait(timeout_for_c(sleep))
         checked(code)?
         match code {
             1 => .Covered
             2 => .Visible
+            3 => .Closed
+            4 => .Next
+            5 => .Paused
+            6 => .Resumed
+            7 => .Redraw
+            8 => .Frame
             _ => .Nothing
         }
     }
-    fn draw(seconds: f32) fails { DesktopError } { checked(DesktopC.draw(seconds))? }
+    fn draw(seconds: f32, scale: featherwall.core.Scale) fails { DesktopError } {
+        checked(DesktopC.draw(seconds, scale.to_i32()))?
+    }
+    fn finish() { DesktopC.finish() }
+    fn show() fails { DesktopError } { checked(DesktopC.show())? }
+    fn alert(message: str) { DesktopC.alert(std.bytes.of_str(message)) }
     fn close() { DesktopC.close() }
 }
 
@@ -73,10 +126,10 @@ priv fn checked(code: i32) needs { DesktopC } fails { DesktopError } {
 }
 
 /// C uses a negative time for "no limit".
-priv fn timeout_for_c(sleep: Sleep) -> i64 {
+priv fn timeout_for_c(sleep: featherwall.core.Sleep) -> i64 {
     match sleep {
         .UntilEvent => -1
-        .For(ns) => std.num.min(ns, WRAP).to_i64()
+        .For(ns) => std.num.min(ns, featherwall.core.WRAP).to_i64()
     }
 }
 
