@@ -1,4 +1,5 @@
-/// Loads wallpaper files. A wallpaper is a small shader: a program that computes each pixel's color.
+/// Loads wallpaper files. A wallpaper is a video or a small shader: a program that computes each
+/// pixel's color.
 namespace featherwall
 
 /// Far bigger than any sensible shader, small enough to protect our memory.
@@ -7,6 +8,14 @@ pub const MAX_WALLPAPER_BYTES: u64 = 262_144
 /// Why a wallpaper cannot be used, in words for the user.
 pub struct BadWallpaper {
     pub reason: str
+}
+
+@derive(Eq, Show)
+pub enum Wallpaper {
+    /// The shader's text.
+    Shader { source: str }
+    /// The whole path of an MP4 or WebM file.
+    Video { path: str }
 }
 
 /// Shown when the user names no file.
@@ -46,6 +55,40 @@ pub fn load_wallpaper(path: str) -> str needs { std.sys.Fs } fails { BadWallpape
         fail BadWallpaper { reason: "$path: $why" }
     }
     text
+}
+
+/// The file at `path`, which is a video if its name ends in `.mp4` or `.webm`, else a shader.
+pub fn load_file(path: str) -> Wallpaper needs { std.sys.Fs } fails { BadWallpaper } {
+    if !is_video_name(path) { return .Shader(load_wallpaper(path)?) }
+    let start = first_bytes(path) catch {
+        std.sys.IoError { .. } => fail BadWallpaper { reason: "$path: there is no such file, or it could not be read" }
+    }
+    if !is_video(start) {
+        fail BadWallpaper { reason: "$path: this is not an MP4 or WebM video" }
+    }
+    let whole = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { .. } => fail BadWallpaper { reason: "$path: its folder could not be read" }
+    }
+    .Video(whole)
+}
+
+pub fn is_video_name(path: str) -> bool {
+    let name = std.text.ascii_lower_str(path)
+    name.ends_with(".mp4") || name.ends_with(".webm")
+}
+
+priv fn first_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.read_exact_at(file, 0, 12)?
+}
+
+/// libmpv understands many formats, also lists that point to other files. So the content must
+/// really be one of our two kinds, whatever the name says.
+priv fn is_video(start: [u8]) -> bool {
+    let webm = start.len() >= 4 && start[..4] == b"\x1a\x45\xdf\xa3"
+    let mp4 = start.len() >= 8 && start[4..8] == b"ftyp"
+    webm || mp4
 }
 
 /// Explains why `text` cannot be a shader, or `.None` if it might be one.

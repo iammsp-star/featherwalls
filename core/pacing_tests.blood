@@ -1,0 +1,89 @@
+namespace featherwall.core
+
+priv const MS: u64 = 1_000_000
+priv const START: u64 = 5_000_000_000
+
+/// Wakes the pacer every millisecond for one second and counts the frames.
+priv fn frames_in_a_second(rate: FrameRate) -> u64 {
+    let p = Pacer.new(START)
+    let frames: u64 = 0
+    for ms in 0..1000 {
+        let step = pace(p, rate, START + ms * MS)
+        p = step.pacer
+        if step.draw is .Some(_) { frames += 1 }
+    }
+    frames
+}
+
+test "the frame rate is kept" {
+    assert frames_in_a_second(.Limit(10)) == 10
+    assert frames_in_a_second(.Limit(24)) == 24
+    assert frames_in_a_second(.Limit(60)) == 60
+    assert frames_in_a_second(.Paused) == 0
+}
+
+test "late frames are skipped, not drawn in a burst" {
+    let first = pace(Pacer.new(START), .Limit(10), START)
+    let late = pace(first.pacer, .Limit(10), START + 950 * MS)
+    assert late.draw is .Some(_)
+    assert pace(late.pacer, .Limit(10), START + 951 * MS).draw is .None
+    assert sleep_time(late.pacer, START + 950 * MS) == .For(100 * MS)
+}
+
+test "sleep covers the whole wait, so nothing has to busy-wait" {
+    let p = pace(Pacer.new(START), .Limit(10), START).pacer
+    assert sleep_time(p, START + 30 * MS) == .For(70 * MS)
+    assert sleep_time(p, START + 100 * MS) == .For(0)
+    assert pace(p, .Limit(10), START + 100 * MS).draw is .Some(_)
+}
+
+test "pausing stops time and wake-ups" {
+    let p = pace(Pacer.new(START), .Limit(10), START).pacer
+    p = pace(p, .Paused, START + 500 * MS).pacer
+    assert sleep_time(p, START + 600 * MS) == .UntilEvent
+    assert pace(p, .Paused, START + 9000 * MS) == Pace { pacer: p, draw: .None }
+    let back = pace(p, .Limit(10), START + 9000 * MS)
+    assert (back.draw ?? -1.0) == 0.5
+    assert sleep_time(back.pacer, START + 9000 * MS) == .For(100 * MS)
+}
+
+test "a faster rate takes effect without waiting out the slow one" {
+    let p = pace(Pacer.new(START), .Limit(1), START).pacer
+    p = pace(p, .Limit(10), START).pacer
+    assert sleep_time(p, START) == .For(100 * MS)
+}
+
+test "animation time starts over after three hours" {
+    let step = pace(Pacer.new(START), .Limit(10), START + WRAP + 250 * MS)
+    assert (step.draw ?? -1.0) == 0.25
+}
+
+test "a clock that goes backwards neither crashes nor freezes the picture" {
+    let p = pace(Pacer.new(START), .Limit(10), START).pacer
+    p = pace(p, .Limit(10), 0).pacer
+    assert sleep_time(p, 0) == .For(100 * MS)
+    assert (pace(p, .Limit(10), 100 * MS).draw ?? -1.0) == 0.0
+}
+
+/// Offers a video's frames for one second and counts those that may be drawn.
+priv fn drawn_of_video(video_fps: u64, limit: Fps) -> u64 {
+    let last: Option<u64> = .None
+    let drawn: u64 = 0
+    for i in 0..video_fps {
+        // Every other frame is 3 ms late.
+        let now = START + i * SECOND / video_fps + (i % 2) * 3 * MS
+        if may_draw(last, limit, now) {
+            last = .Some(now)
+            drawn += 1
+        }
+    }
+    drawn
+}
+
+test "a video keeps its speed up to the limit" {
+    assert drawn_of_video(24, 30) == 24
+    assert drawn_of_video(30, 30) == 30
+    assert drawn_of_video(60, 60) == 60
+    assert drawn_of_video(60, 30) == 30
+    assert drawn_of_video(50, 30) == 25
+}

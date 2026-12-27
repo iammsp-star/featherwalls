@@ -1,0 +1,58 @@
+namespace featherwall.core
+
+priv fn mistake(text: str) -> BadSettings {
+    try { let _ = parse_settings(text)?; BadSettings { line: 0, reason: "accepted" } } catch { e => e }
+}
+
+test "an empty file gives the defaults" {
+    let s = parse_settings("")?
+    assert s.fps == 24
+    assert s.battery_fps == 10
+    assert s.change_minutes == 30
+    assert s.wallpapers.is_empty()
+}
+
+test "every setting is read, and the playlist keeps its order" {
+    let s = parse_settings("""
+        # My settings
+        fps = 30
+          battery_fps=5
+
+        change_minutes = 0
+        wallpaper = b.frag
+        wallpaper = a.frag
+        wallpaper = b.frag
+        """)?
+    assert s == Settings {
+        fps: 30, battery_fps: 5, change_minutes: 0, wallpapers: ["b.frag", "a.frag", "b.frag"],
+    }
+}
+
+test "files from Windows editors work" {
+    let s = parse_settings("\u{feff}fps = 15\r\nwallpaper = C:\\new files\\a=b #1.frag\r\n")?
+    assert s.fps == 15
+    assert s.wallpapers == ["C:\\new files\\a=b #1.frag"]
+}
+
+test "mistakes name the line and the reason" {
+    let cases: Vec<(str, u64, str)> = [
+        ("fps = 24\nfsp = 30", 2, "no setting called `fsp`"),
+        ("\n\nfps", 3, "expected `name = value`"),
+        ("fps = 10\nfps = 20", 2, "set twice"),
+        ("wallpaper =", 1, "needs a file name"),
+        ("= 5", 1, "no setting called ``"),
+    ]
+    for (text, line, words) in cases {
+        let bad = mistake(text)
+        assert bad.line == line
+        assert bad.reason.contains(words)
+    }
+}
+
+test "numbers outside the limits are refused" {
+    for value in ["0", "61", "-1", "2.5", "fast", "", "24 # comment", "99999999999999999999999"] {
+        assert mistake("fps = $value").reason.contains("from 1 to 60")
+        assert mistake("battery_fps = $value").reason.contains("from 1 to 60")
+    }
+    assert mistake("change_minutes = 10081").reason.contains("from 0 to 10080")
+}

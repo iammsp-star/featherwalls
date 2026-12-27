@@ -1,0 +1,30 @@
+/// Decides which wallpaper of the list is showing. All times are in nanoseconds.
+namespace featherwall.core
+
+/// A place in the playlist.
+@derive(Copy, Eq, Show)
+pub struct Playing {
+    /// Which wallpaper, counted from 0. Stays 0 while the list is empty.
+    pub index: u64
+    /// When it appeared.
+    pub since: u64
+}
+
+pub fn Playing.first(now: u64) -> Playing {
+    Playing { index: 0, since: now }
+}
+
+/// The next wallpaper at once, for example because the user asked or this one cannot be shown.
+/// After the last of `count` wallpapers comes the first again.
+pub fn skip(p: Playing, count: u64, now: u64) -> Playing {
+    let index = if p.index + 1 < count { p.index + 1 } else { 0 }
+    Playing { index, since: now }
+}
+
+/// Moves on once the wallpaper has been up for `every`, where 0 means never. After a long
+/// pause it moves on by one only. If the list became shorter than our place, it starts over.
+pub fn play(p: Playing, count: u64, every: u64, now: u64) -> Playing {
+    if p.index > 0 && p.index >= count { return Playing.first(now) }
+    if every == 0 || count < 2 || now < p.since || now - p.since < every { return p }
+    skip(p, count, now)
+}

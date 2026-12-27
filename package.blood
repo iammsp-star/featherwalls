@@ -2,17 +2,30 @@ Package {
     name: "featherwall"
     version: "0.1.0"
     entry: "featherwall.main"
-    toolchain: "0.0.23"
     caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "featherwall.core", source: .Path { path: "core" } }]
     ffi: Ffi {
         symbols: ["fw_*"]
         common: Link { include_dirs: ["desktop"] }
         linux: Link {
-            c_sources: ["desktop/x11.c"]
+            c_sources: ["desktop/x11.c", "desktop/picture.c", "desktop/video.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
             libs: ["dl"]
         }
         macos: Link { c_sources: ["desktop/unsupported.c"], c_flags: ["-std=c11"] }
-        windows: Link { c_sources: ["desktop/unsupported.c"], c_flags: ["-std=c11"] }
+        windows: Link {
+            c_sources: [
+                "desktop/windows.c"
+                "desktop/windows_screens.c"
+                "desktop/windows_tray.c"
+                "desktop/picture.c"
+                "desktop/video.c"
+            ]
+            c_flags: ["-std=c11"]
+            // libvcruntime is Microsoft's C runtime inside our program. Blood itself asks for the
+            // DLL, which is missing on a PC without the Visual C++ Redistributable.
+            libs: ["libvcruntime", "user32", "gdi32", "opengl32", "advapi32", "shell32", "dwmapi", "wtsapi32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
     }
 }

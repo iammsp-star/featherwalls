@@ -1,0 +1,23 @@
+namespace featherwall
+
+priv const MS: u64 = 1_000_000
+
+test "reports once a second with real averages" {
+    let s = Stats.new()
+    // The first frame only starts the clock, so its long start-up does not count.
+    assert s.add(5 * MS, 900 * MS, 50) is .None
+    for i in 1..25 {
+        assert s.add((5 + i * 40) * MS, 3 * MS, 50) is .None
+    }
+    assert (s.add(1005 * MS, 28 * MS, 50) ?? "") == "25.0 FPS, 4.0 ms per frame, 50% resolution"
+    // Counting starts again: one frame that took two seconds.
+    let slow = s.add(3005 * MS, 1500 * MS, 100) ?? ""
+    assert slow == "0.5 FPS, 1500.0 ms per frame, 100% resolution"
+}
+
+test "numbers are rounded, not cut" {
+    assert one_decimal(2, 3) == "0.7"
+    assert one_decimal(299, 10) == "29.9"
+    assert one_decimal(2996, 100) == "30.0"
+    assert one_decimal(0, 7) == "0.0"
+}

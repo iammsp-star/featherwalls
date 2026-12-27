@@ -1,0 +1,121 @@
+/// The wallpapers that come with FeatherWall, drawn for this app. Each one is cheap: no loops, no
+/// textures and only a few sine waves per pixel, because the processor may have to draw them.
+/// They measure in screen heights, so they look the same at every resolution.
+namespace featherwall
+
+/// The names of FeatherWall's own wallpapers, in the order of `gallery`.
+pub const GALLERY_NAMES: [str; 4] = ["dusk", "aurora", "waves", "stars"]
+
+/// FeatherWall's own wallpapers, in the order in which "next" shows them.
+pub fn gallery() -> Vec<Wallpaper> {
+    [.Shader(BUILT_IN.clone()), .Shader(AURORA.clone()), .Shader(WAVES.clone()), .Shader(STARS.clone())]
+}
+
+/// The place in the gallery of the wallpaper called `name`.
+pub fn place_in_gallery(name: str) -> Option<u64> {
+    for i in 0..GALLERY_NAMES.len() {
+        if GALLERY_NAMES[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+pub const AURORA: str = r"
+// Aurora: two curtains of light over dark mountains.
+
+// A bright lower edge that fades out upwards, with soft vertical rays.
+float curtain(vec2 p, float edge, float height, float rays) {
+    float above = p.y - edge;
+    float glow = above > 0.0 ? exp(-above / height) : exp(above * 45.0);
+    return glow * (0.72 + 0.28 * sin(rays));
+}
+
+void main() {
+    vec2 p = gl_FragCoord.xy / u_resolution.y;
+    float t = u_time;
+    float slow = sin(p.x * 1.7 + t * 0.11);
+    float wide = sin(p.x * 3.1 - t * 0.17 + slow * 1.5);
+
+    vec3 color = mix(vec3(0.03, 0.09, 0.15), vec3(0.01, 0.02, 0.07), p.y);
+
+    float edge = 0.42 + 0.09 * slow + 0.035 * wide;
+    float a = curtain(p, edge, 0.17, p.x * 38.0 + wide * 5.0 + t * 0.6);
+    color += a * mix(vec3(0.10, 0.85, 0.48), vec3(0.42, 0.18, 0.75), clamp((p.y - edge) * 2.6, 0.0, 1.0))
+        * (0.65 + 0.35 * sin(p.x * 2.3 - t * 0.23));
+
+    edge = 0.60 + 0.07 * wide - 0.05 * slow;
+    float b = curtain(p, edge, 0.12, p.x * 27.0 - slow * 7.0 - t * 0.45);
+    color += b * vec3(0.05, 0.42, 0.50) * (0.6 + 0.4 * wide);
+
+    float ridge = 0.13 + 0.045 * abs(sin(p.x * 3.7 + 0.6)) + 0.022 * abs(sin(p.x * 9.1 + 2.0));
+    color = mix(color, vec3(0.008, 0.018, 0.035), 1.0 - smoothstep(ridge, ridge + 0.004, p.y));
+
+    gl_FragColor = vec4(color, 1.0);
+}
+"
+
+pub const WAVES: str = r"
+// Waves: five bands of calm sea under a low sun.
+
+// Lays one band of water over the color so far, with a light line along its crest.
+vec3 band(vec3 color, vec2 p, float level, float size, float speed, vec3 water) {
+    float x = p.x / size;
+    float crest = level + size * (0.10 * sin(x * 2.0 + u_time * speed)
+                                + 0.05 * sin(x * 3.7 - u_time * speed * 0.7 + level * 40.0));
+    float depth = crest - p.y;
+    vec3 lit = water + vec3(0.30, 0.26, 0.20) * exp(-max(depth, 0.0) * 28.0 / size) * 0.8;
+    return mix(color, lit, smoothstep(-0.0025, 0.0025, depth));
+}
+
+void main() {
+    vec2 p = gl_FragCoord.xy / u_resolution.y;
+    float middle = 0.5 * u_resolution.x / u_resolution.y;
+
+    vec3 color = mix(vec3(1.00, 0.74, 0.52), vec3(0.36, 0.55, 0.72), clamp((p.y - 0.5) * 2.0, 0.0, 1.0));
+    float sun = length(p - vec2(middle + 0.28, 0.69));
+    color += vec3(0.45, 0.28, 0.12) * exp(-sun * 5.0);
+    color = mix(color, vec3(1.0, 0.95, 0.82), 1.0 - smoothstep(0.078, 0.083, sun));
+
+    color = band(color, p, 0.555, 0.16, 0.35, vec3(0.42, 0.60, 0.66));
+    color = band(color, p, 0.470, 0.26, 0.45, vec3(0.25, 0.48, 0.58));
+    color = band(color, p, 0.360, 0.40, 0.55, vec3(0.13, 0.36, 0.49));
+    color = band(color, p, 0.230, 0.58, 0.65, vec3(0.06, 0.25, 0.39));
+    color = band(color, p, 0.080, 0.80, 0.75, vec3(0.03, 0.15, 0.27));
+
+    gl_FragColor = vec4(color, 1.0);
+}
+"
+
+pub const STARS: str = r"
+// Stars: three layers that drift at different speeds, in front of a faint band of haze.
+
+vec3 random(vec2 cell) {
+    vec3 p = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+// One star in each square of a grid. It stays far enough from the sides never to be cut off.
+vec3 layer(vec2 p, float squares, float drift, float size) {
+    p = p * squares + vec2(u_time * drift, squares * 7.0);
+    vec3 r = random(floor(p));
+    float away = length(fract(p) - 0.2 - 0.6 * r.xy);
+    float twinkle = 0.75 + 0.25 * sin(u_time * (0.6 + r.x * 1.8) + r.y * 40.0);
+    float light = 1.0 - smoothstep(0.0, size * (0.35 + 0.65 * r.z), away);
+    return mix(vec3(1.0, 0.80, 0.62), vec3(0.68, 0.82, 1.0), r.y) * light * light * twinkle * (0.3 + 0.7 * r.z);
+}
+
+void main() {
+    vec2 p = gl_FragCoord.xy / u_resolution.y;
+    float across = p.y - 0.25 - p.x * 0.35;
+    float haze = exp(-across * across * 9.0)
+        * (0.7 + 0.3 * sin(p.x * 4.0 + 2.0 * sin(p.y * 5.0 + u_time * 0.05)));
+
+    vec3 color = mix(vec3(0.02, 0.03, 0.08), vec3(0.01, 0.01, 0.035), p.y);
+    color += haze * vec3(0.085, 0.060, 0.135);
+    color += layer(p, 26.0, 0.05, 0.10);
+    color += layer(p, 13.0, 0.06, 0.09);
+    color += layer(p, 6.0, 0.05, 0.075) * 1.3;
+
+    gl_FragColor = vec4(color, 1.0);
+}
+"

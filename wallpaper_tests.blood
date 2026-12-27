@@ -29,6 +29,34 @@ test "bad wallpaper files give a clear reason" {
     }
 }
 
-test "the built-in wallpaper passes our own rules" {
-    assert text_problem(BUILT_IN) is .None
+test "our own wallpapers pass our own rules" {
+    for shader in [BUILT_IN, AURORA, WAVES, STARS] {
+        assert text_problem(shader) is .None
+    }
+}
+
+test "names find our own wallpapers and nothing else" {
+    assert gallery().len() == GALLERY_NAMES.len()
+    assert gallery()[place_in_gallery("waves") ?? 0] == .Shader(WAVES.clone())
+    assert place_in_gallery("waves.frag") is .None
+}
+
+priv fn file_error(path: str) -> str needs { std.sys.Fs } {
+    try { load_file(path)?; "" } catch { BadWallpaper { reason } => reason }
+}
+
+test "videos are known by their name and checked by their content" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a.MP4", b"\x00\x00\x00\x20ftypisom and more")?
+        std.sys.Fs.write("/b.webm", b"\x1a\x45\xdf\xa3 0123456789")?
+        std.sys.Fs.write("/list.mp4", b"#EXTM3U\nhttp://example.com/a.mp4\n")?
+        std.sys.Fs.write("/short.webm", b"\x1a\x45")?
+        std.sys.Fs.write("/ok.frag", b"void main() {}")?
+        assert load_file("/a.MP4")? == .Video("/a.MP4")
+        assert load_file("/b.webm")? == .Video("/b.webm")
+        assert load_file("/ok.frag")? == .Shader("void main() {}")
+        assert file_error("/list.mp4").contains("not an MP4 or WebM video")
+        assert file_error("/short.webm") != ""
+        assert file_error("/none.mp4").contains("no such file")
+    }
 }
