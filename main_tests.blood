@@ -10,6 +10,7 @@ priv struct FakeState {
     refuse_open: bool = false
     preview: bool = false
     shader: str = ""
+    shaders_set: u64 = 0
     video: str = ""
     skipped: u64 = 0
     scale: featherwall.core.Scale = 25
@@ -29,6 +30,7 @@ priv service FakeDesktop {
     /// Whether it was a preview, and the last frame's resolution in percent.
     fn how() -> (bool, featherwall.core.Scale);
     fn shader() -> str;
+    fn shaders_set() -> u64;
     /// The video it plays, or "" while it shows a shader, and the skipped frames.
     fn video() -> (str, u64);
     /// The options for starting at login.
@@ -50,6 +52,7 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
     fn set_shader(source: str) fails { DesktopError } {
         state.with_mutex { mut s =>
             s.shader = source.clone()
+            s.shaders_set += 1
             s.video = ""
         }
         if state.with_mutex({ mut s => s.refuse_shader }) { fail DesktopError { reason: "0:2(5): error" } }
@@ -91,6 +94,7 @@ priv layer Desktop.Fake: Desktop, FakeDesktop needs { std.sys.Clock.TestControl 
     }
     fn seen() -> (u64, u64, u64) { state.with_mutex { mut s => (s.draws, s.long_sleeps, s.closed) } }
     fn how() -> (bool, featherwall.core.Scale) { state.with_mutex { mut s => (s.preview, s.scale) } }
+    fn shaders_set() -> u64 { state.with_mutex { mut s => s.shaders_set } }
     fn shader() -> str { state.with_mutex { mut s => s.shader.clone() } }
     fn output() -> (u64, u64) { state.with_mutex { mut s => (s.shown, s.finished) } }
 }
@@ -249,5 +253,15 @@ test "a covered video is not drawn, and next leaves it" {
         assert FakeDesktop.video() == ("", 1)
         assert FakeDesktop.shader() == BUILT_IN
         assert FakeDesktop.seen().0 == 3
+    }
+}
+
+test "the wallpaper is set again after the graphics driver restarts" {
+    provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Next shows aurora. The restart must bring back aurora, not the first wallpaper.
+        FakeDesktop.plan([.Next, .Restarted])
+        assert run(options(30, 3, .Some("dusk"))) == 0
+        assert FakeDesktop.shader() == AURORA
+        assert FakeDesktop.shaders_set() == 3
     }
 }

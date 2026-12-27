@@ -24,6 +24,8 @@ pub enum Change {
     Redraw
     /// The video has a new picture. Draw it or skip it.
     Frame
+    /// The graphics driver has restarted and forgot the wallpaper. Set it again.
+    Restarted
 }
 
 /// Where the wallpaper appears.
@@ -104,6 +106,7 @@ pub layer Desktop.Native: Desktop needs { DesktopC } {
             6 => .Resumed
             7 => .Redraw
             8 => .Frame
+            9 => .Restarted
             _ => .Nothing
         }
     }

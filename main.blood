@@ -132,6 +132,10 @@ priv fn animate(playlist: Playlist, o: Options) needs { Desktop, std.sys.Clock, 
                 redraw = true
             }
             .Redraw => redraw = true
+            .Restarted => {
+                show_wallpaper(playlist.wallpapers[playing.index])?
+                redraw = true
+            }
             .Closed => return
             .Frame | .Nothing => ()
         }

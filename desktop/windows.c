@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wtsapi32.h>
+#include <GL/gl.h>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -70,6 +71,65 @@ static void on_power(WPARAM what, LPARAM details) {
         if (IsEqualGUID(&setting->PowerSetting, &display_state))
             set_unseen(FW_DISPLAY_OFF, setting->Data[0] == 0);
     }
+}
+
+/* ---- OpenGL ---- */
+
+/* From the extension GL_ARB_robustness. NULL if the driver cannot tell us that it restarted. */
+static GLenum(APIENTRY *reset_status)(void);
+
+/* After the graphics driver crashes, hangs or is updated, OpenGL silently draws nothing. A context
+ * made this way can tell us about it. */
+static HGLRC make_context(HDC picture) {
+    static const int wishes[] = {
+        0x2094, 0x4,    /* WGL_CONTEXT_FLAGS_ARB: robust access */
+        0x8256, 0x8252, /* the reset strategy: lose the context on a reset */
+        0};
+    HGLRC simple = wglCreateContext(picture);
+    reset_status = NULL;
+    if (!simple || !wglMakeCurrent(picture, simple)) return simple;
+    HGLRC(WINAPI * make)(HDC, HGLRC, const int *) =
+        (HGLRC(WINAPI *)(HDC, HGLRC, const int *))fw_find_gl("wglCreateContextAttribsARB");
+    HGLRC robust = make ? make(picture, NULL, wishes) : NULL;
+    if (!robust) return simple;
+    wglMakeCurrent(picture, robust);
+    wglDeleteContext(simple);
+    reset_status = (GLenum(APIENTRY *)(void))fw_find_gl("glGetGraphicsResetStatusARB");
+    return robust;
+}
+
+static int driver_restarted(void) {
+    return !fw.preview && reset_status && wglGetCurrentContext() && reset_status() != GL_NO_ERROR;
+}
+
+static int start_opengl(void) {
+    fw.context = make_context(fw.picture);
+    if (!fw.context) return fw_fail_windows("start OpenGL");
+    return fw_use(fw.picture) || fw_picture_start() ? -1 : 0;
+}
+
+static void stop_opengl(void) {
+    if (!fw.context) return;
+    wglMakeCurrent(fw.picture, fw.context);
+    fw_picture_stop();
+    wglMakeCurrent(NULL, NULL);
+    wglDeleteContext(fw.context);
+    fw.context = NULL;
+}
+
+/* An update of the driver can take minutes, so this tries again at every check until it works.
+ * Until then Windows has only its own OpenGL 1.1, which fw_picture_start refuses. */
+static void replace_opengl(void) {
+    fw.lost = 1;
+    stop_opengl();
+    if (start_opengl()) {
+        stop_opengl();
+        return;
+    }
+    fw.lost = 0;
+    fw.troubles = 0;
+    fw_repaint();
+    fw_notice(FW_RESTARTED);
 }
 
 static void quit(void) {
@@ -200,9 +260,7 @@ static int open_control(void) {
     if (!fw.control) return fw_fail_windows("make a window");
     fw.picture = GetDC(fw.control);
     if (fw_prepare_picture(fw.picture)) return -1;
-    fw.context = wglCreateContext(fw.picture);
-    if (!fw.context) return fw_fail_windows("start OpenGL");
-    if (fw_use(fw.picture) || fw_picture_start()) return -1;
+    if (start_opengl()) return -1;
 
     /* The usual timer can be 15 ms late, which is half a frame. The exact one needs Windows 10. */
     fw.timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -271,12 +329,7 @@ void fw_close(void) {
         WTSUnRegisterSessionNotification(fw.control);
         fw_tray_close();
     }
-    if (fw.context) {
-        wglMakeCurrent(fw.picture, fw.context);
-        fw_picture_stop();
-        wglMakeCurrent(NULL, NULL);
-        wglDeleteContext(fw.context);
-    }
+    stop_opengl();
     fw_screens_close();
     if (fw.timer) CloseHandle(fw.timer);
     if (fw.control) DestroyWindow(fw.control);
@@ -308,6 +361,7 @@ static int give_up_on(struct fw_screen *screen) {
 }
 
 int32_t fw_draw(float seconds, int32_t percent) {
+    if (fw.lost) return 0;
     for (int i = 0; i < fw.count; i++) {
         struct fw_screen *screen = &fw.screens[i];
         int width = screen->area.right - screen->area.left;
@@ -315,17 +369,22 @@ int32_t fw_draw(float seconds, int32_t percent) {
         if (!screen->window || (screen->covered && screen->painted) || width < 1 || height < 1)
             continue;
         if (fw_use(screen->picture)) {
+            if (driver_restarted()) break;
             if (give_up_on(screen)) return -1;
             continue;
         }
         fw_picture_resize(width, height);
-        if (fw_picture_draw(seconds, percent)) return -1;
+        if (fw_picture_draw(seconds, percent)) {
+            if (driver_restarted()) break; /* the next check repairs it */
+            return -1;
+        }
         screen->drawn = 1;
     }
     return 0;
 }
 
 int32_t fw_show(void) {
+    if (fw.lost) return 0;
     if (!fw.context) return fw_fail("the wallpaper is not open");
     for (int i = 0; i < fw.count; i++) {
         struct fw_screen *screen = &fw.screens[i];
@@ -346,7 +405,7 @@ int32_t fw_show(void) {
 /* ---- Waiting ---- */
 
 static int is_hidden(void) {
-    if (fw.unseen || fw.menu) return 1;
+    if (fw.unseen || fw.menu || fw.lost) return 1;
     for (int i = 0; i < fw.count; i++)
         if (fw.screens[i].window && !fw.screens[i].covered) return 0;
     return 1;
@@ -355,6 +414,11 @@ static int is_hidden(void) {
 /* The next thing to report, one at a time. */
 static int32_t next_notice(void) {
     if (fw.closed) return FW_CLOSED;
+    /* Before anything that leads to drawing, because there is no wallpaper to draw. */
+    if (fw.notices & 1u << FW_RESTARTED) {
+        fw.notices &= ~(1u << FW_RESTARTED);
+        return FW_RESTARTED;
+    }
     int hidden = is_hidden(), changed = hidden != fw.hidden;
     fw.hidden = hidden;
     fw_video_pause(fw_is_still());
@@ -398,6 +462,7 @@ int32_t fw_wait(int64_t timeout_ns) {
     while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
     if (fw.recheck && !fw.preview && !fw.closed) {
         fw.recheck = 0;
+        if (!fw.unseen && (fw.lost || driver_restarted())) replace_opengl();
         if (!fw.unseen && fw_screens_check() && ++fw.troubles >= TOO_MANY_TROUBLES) return -1;
     }
     return next_notice();

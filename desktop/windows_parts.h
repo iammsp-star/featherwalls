@@ -28,6 +28,7 @@ struct fw_windows {
     HWND control;    /* never visible: gets the messages from Windows and from our tray icon */
     HDC picture;     /* of the control window, which keeps OpenGL alive while screens come and go */
     HGLRC context;
+    int lost;        /* the graphics driver has restarted, so nothing can be drawn */
     HANDLE timer;    /* for the next frame */
     HANDLE only_one; /* exists while a wallpaper runs */
     struct fw_screen screens[FW_MAX_SCREENS];

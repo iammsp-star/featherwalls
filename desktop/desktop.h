@@ -11,7 +11,8 @@
 
 /* What fw_wait noticed. FW_REDRAW: the last frame got lost, so draw one even while paused.
  * FW_FRAME: the video has a new picture for fw_draw or fw_skip.
- * FW_NEXT to FW_REDRAW only happen on Windows so far. */
+ * FW_RESTARTED: the graphics driver has restarted and forgot the wallpaper, so set it again.
+ * FW_NEXT to FW_REDRAW and FW_RESTARTED only happen on Windows so far. */
 enum {
     FW_NOTHING = 0,
     FW_COVERED = 1,
@@ -21,7 +22,8 @@ enum {
     FW_PAUSED = 5,
     FW_RESUMED = 6,
     FW_REDRAW = 7,
-    FW_FRAME = 8
+    FW_FRAME = 8,
+    FW_RESTARTED = 9
 };
 
 /* Opens the wallpaper behind everything else or, if preview is not 0, in a normal window.
