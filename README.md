@@ -31,7 +31,9 @@ build/featherwall
 build/featherwall --fps 20 my-wallpaper.frag
 ```
 
-On Windows, build with `BLOOD_CPU=x86-64` and `-o build/featherwall.exe`.
+On Windows, build with `BLOOD_CPU=x86-64` and `-o build/featherwall.exe`. To pack a release with its
+checksums, run `scripts/release-windows.ps1`. [release/README.txt](release/README.txt) goes into it
+and has the requirements, measurements and known limits of the Windows version.
 
 ## On Windows
 
@@ -159,8 +161,9 @@ The scripts run the built app on private virtual screens.
 - Linux: it pauses only when X11 reports the wallpaper as fully covered. Desktops with window effects
   (a compositor) usually never report that, so there it keeps drawing.
 - Linux: several monitors share one stretched wallpaper. The menu and starting at login are missing.
-- Windows: if the graphics driver restarts or is updated, the wallpaper may stay black until you
-  restart FeatherWall.
+- Windows: after the graphics driver restarts or is updated, the wallpaper comes back by itself if the
+  driver reports restarts (`GL_ARB_robustness`). Otherwise restart FeatherWall. So far this has only
+  been tried in Wine with a made-up restart.
 
 ## License
 
