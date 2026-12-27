@@ -151,11 +151,11 @@ test "the preview draws aurora at half resolution" {
     }
 }
 
-test "the wallpaper keeps full resolution" {
+test "the wallpaper has full resolution, except on Windows" {
     provide { Desktop.Fake, std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
         assert run(options(30, 1, .Some("stars"))) == 0
         let (preview, scale) = FakeDesktop.how()
-        assert !preview && scale == 100
+        assert !preview && scale == (if std.os.target() is .Windows { 50 } else { 100 })
         assert FakeDesktop.shader() == STARS
     }
 }
